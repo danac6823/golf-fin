@@ -135,6 +135,7 @@ body.appOn{padding-bottom:92px}
   </div>
 </div>
 <div id="toast" class="toast"></div>
+<div id="syncPill" onclick="refresh()" style="display:none;position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:60;background:#1F3864;color:#fff;font-size:11px;line-height:1.5;padding:3px 11px;border-radius:999px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.2);cursor:pointer"></div>
 
 <div id="loginView">
   <h1 style="margin-bottom:6px">⛳ 高球隊財務系統</h1>
@@ -196,7 +197,7 @@ body.appOn{padding-bottom:92px}
       <p class="sub" style="padding:0 6px 6px">金流總覽(可點入明細)</p>
       <div id="homeFlow"></div>
     </div>
-    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-11-28b</p>
+    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-11-30a</p>
   </div>
 
   <div id="memberSec" class="hide">
@@ -463,6 +464,7 @@ function apiRetry(payload, tries, waitMs, check){
     if(check && !check(j)) throw new Error('回應格式不符(Google 轉址異常),請再試一次');
     return j;
   }).catch(function(e){
+    if(/代碼無效/.test(e&&e.message||'')) throw e;   /* 後端明確說代碼無效:重試也沒用,不要讓人白等 */
     if(tries>0) return new Promise(function(res){ setTimeout(res, waitMs||1800); }).then(function(){ return apiRetry(payload, tries-1, 4000, check); });
     throw e;
   });
@@ -482,7 +484,7 @@ var loginBusy=false;
 function login(){
   var v = document.getElementById('tokenInput').value.trim();
   if(!v || loginBusy) return;
-  loginBusy=true; localStorage.removeItem('gf_token');
+  loginBusy=true; localStorage.removeItem('gf_token'); finCacheClear();
   api({action:'pwLogin',pw:v}).then(function(j){ if(!j.name||!j.token) throw new Error('登入回應異常,請再試一次'); return j; })
     .catch(function(e){
       if(!/代碼無效/.test(e&&e.message||'')) throw e;
@@ -510,7 +512,7 @@ function savePw(){ var a=document.getElementById('pwNew').value, b=document.getE
 function logout(){
   document.getElementById('navBar').classList.add('hide');
   document.body.classList.remove('appOn');
-  toggleMore(false); localStorage.removeItem('gf_token'); location.reload(); }
+  toggleMore(false); localStorage.removeItem('gf_token'); finCacheClear(); location.reload(); }
 
 function enter(){
   document.getElementById('loginView').classList.add('hide');
@@ -527,8 +529,7 @@ function enter(){
   entryTab = (user==='凌華') ? 'priv' : 'main';
   renderNav();
   setTimeout(function(){ if(document.getElementById('etMain')) setEntryTab(entryTab); },0);
-  memberCache=null;
-  if(user!=='麗娜') loadMembers();
+  memberCache=null;   /* 名冊改在帳務資料回來之後才讀:後端一次只處理一個請求,同時發只會互相排隊 */
   showTab('home');
   renderTpls(); refresh();
 }
@@ -4110,8 +4111,18 @@ function save(){
   }).catch(function(e){ toast(saveErrMsg(e), 5000); btn.disabled=false; btn.textContent='儲存並登入總帳'; });
 }
 
-function refresh(){
-  apiSummary().then(function(j){
+/* ===== 本機快取:開啟時先顯示上次的資料,背景再向後端更新 =====
+   後端每個請求約 2~4 秒且一次只處理一個;原本開啟要「確認身分→讀帳+讀名冊」排隊 7~10 秒才有畫面。
+   快取不存廠商名冊與請款單上的銀行帳號(個資不落地在瀏覽器);登出、換人登入、代碼失效都會清掉。 */
+var FIN_CACHE='gf_cache_v1';
+function finCacheGet(){ try{ var c=JSON.parse(localStorage.getItem(FIN_CACHE)||'null'); return (c&&c.user&&c.data&&c.data.balances&&c.data.recent&&c.data.overview)?c:null; }catch(e){ return null; } }
+function finCachePut(j){ try{ var c=JSON.parse(JSON.stringify(j)); delete c.ok; c.vendors=[];
+    (c.reqs||[]).forEach(function(r){ r.bankAcct=''; r.bankCode=''; r.branch=''; });
+    localStorage.setItem(FIN_CACHE, JSON.stringify({user:user, at:Date.now(), data:c})); }catch(e){} }
+function finCacheClear(){ try{ localStorage.removeItem(FIN_CACHE); }catch(e){} }
+function syncPill(msg, err){ var el=document.getElementById('syncPill'); if(!el) return;
+  el.textContent=msg||''; el.style.display=msg?'block':'none'; el.style.background=err?'#A32D2D':'#1F3864'; }
+function applySummary(j, fromCache){
     lastData=j;
     pendCount = (j.reqs||[]).filter(function(r){
       return (user==='允甄'&&r.status==='待匯款')||(user==='凌華'&&r.status==='已匯款');
@@ -4126,7 +4137,7 @@ function refresh(){
     if(!document.getElementById('pubSec').classList.contains('hide')) renderPub();
     if(!document.getElementById('budSec').classList.contains('hide') && !(budView==='table'&&budDirty())) renderBudget();
     if(!document.getElementById('actmSec').classList.contains('hide')) renderActm();
-    handleDeepLink();
+    if(!fromCache) handleDeepLink();   /* LINE 卡片連結要動作(確認匯款等):等最新資料到了才處理,不拿舊資料判斷 */
     ['[主]會費池','[私]Lina贊助池','[私]花零用金池'].forEach(function(p,i){
       document.getElementById('b'+i).textContent = money(j.balances[p]);
       var rc=(j.recon||{})[p], badge=document.getElementById('rb'+i);
@@ -4143,10 +4154,28 @@ function refresh(){
         '<span class="sub" style="margin-left:auto">'+r.date+'</span></div>';
       lg.appendChild(d);
     });
-  }).catch(function(e){ toast('讀取失敗:'+e.message); });
 }
+var refreshSeq=0, cacheAt=0;
+function refresh(){
+  var seq=++refreshSeq;
+  syncPill(lastData ? (cacheAt?'⟳ 顯示 '+cacheAtTxt()+' 的資料・更新中…':'⟳ 更新中…') : '⟳ 載入中…');
+  apiSummary().then(function(j){
+    if(seq!==refreshSeq) return;   /* 有更新的一次在路上:只採用最後那次 */
+    cacheAt=0; applySummary(j,false); finCachePut(j); syncPill('');
+    if(user!=='麗娜' && !memberCache) loadMembers(function(){ if(curTab==='pay') renderReqs(); else if(curTab==='home') renderHome(); });
+  }).catch(function(e){
+    if(seq!==refreshSeq) return;
+    if(/代碼無效/.test(e&&e.message||'')){ finCacheClear(); localStorage.removeItem('gf_token'); try{ location.reload(); }catch(_){} return; }   /* 代碼被撤銷:連快取一起清,回登入頁 */
+    syncPill(lastData?'⚠ 更新失敗・目前是'+(cacheAt?' '+cacheAtTxt()+' ':'上次')+'的資料(點此重試)':'⚠ 載入失敗(點此重試)', true);
+    toast('讀取失敗:'+e.message); });
+}
+function cacheAtTxt(){ var d=new Date(cacheAt), p=function(n){return ('0'+n).slice(-2);}; return (d.getMonth()+1)+'/'+d.getDate()+' '+p(d.getHours())+':'+p(d.getMinutes()); }
 
-if(localStorage.getItem('gf_token')){
+if(localStorage.getItem('gf_token') && finCacheGet()){
+  /* 有上次的資料:不等後端,直接用上次的身分與資料進畫面;enter() 裡的 refresh() 會在背景更新,
+     代碼若已失效,那次更新會回「代碼無效」→ 清快取並回登入頁(省掉每次開啟先問一次 whoami 的 2~4 秒) */
+  (function(){ var c0=finCacheGet(); user=c0.user; lastData=c0.data; cacheAt=c0.at||0; enter(); applySummary(c0.data,true); })();
+} else if(localStorage.getItem('gf_token')){
   /* whoami 也走重試:GAS 慢/瞬斷不把人踢登出;只有後端明確說「代碼無效」才清 token */
   apiRetry({action:'whoami'}, 2, null, function(j){ return !!(j&&j.ok&&j.name); })
     .then(function(j){ user=j.name; enter(); })
