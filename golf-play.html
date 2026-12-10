@@ -506,6 +506,13 @@ td{padding:9px 5px;border-top:1px solid var(--line);vertical-align:top}
 .gtog small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
 .gtog.on{background:#EAF3DE;border-color:#B9D9A0;color:#27500A}
 .gtog.on small{color:#4B7A2B}
+.gtog.gsw-on{background:#FFF6E5;border-color:#E0B36A;color:#7a5b12}
+.gtog.gsw-on small{color:#8A6A1E}
+.grow.gsw-row{flex-wrap:wrap}
+.gsw{flex:1 1 100%;display:flex;align-items:center;gap:6px;font-size:13px;color:#7a5b12;padding:2px 0 0 2px}
+.gsw select{width:86px}
+.gsw .gsw-ok{flex:none;width:auto;margin:0;padding:6px 11px;font-size:12.5px;border-color:#B9D9A0;color:#27500A;font-weight:600}
+.gsw-list{margin-top:6px;font-size:13px;line-height:1.7;color:#7a5b12}
 .gtog.need{border-style:dashed;border-color:#E0B36A;background:var(--gold-soft);color:#8A6A1E}
 /* 出席登記:兩欄名字大按鈕(點一下=到場) */
 .agrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
@@ -1107,7 +1114,7 @@ function switchRole(r){ applyRole(r); refresh(); }
 var CACHE_KEY='gp_cache_v1';
 /* 版本對齊:改 golf-play.gs 時,後端 PLAY_VER 與這裡的 EXPECT_GS 一起改;
    後端回報版本對不上 → 頂部黃條提醒重新部署 GAS(抓「貼了舊版/忘了部署」) */
-var GP_BUILD='v2026.11.26e', EXPECT_GS='v2026.11.25';
+var GP_BUILD='v2026.12.10a', EXPECT_GS='v2026.12.10';
 function updateVerBanner(j){
   var el=document.getElementById('verWarn'), gs=j&&j.playVer;
   if(el){ if(gs===EXPECT_GS || user!=='凌華'){ el.classList.add('hide'); el.textContent=''; }   /* 只提醒總幹事:會員看了也不能做什麼 */
@@ -1572,7 +1579,7 @@ function openGift(){
     var gmap={}; (DATA.gift||[]).forEach(function(g){ gmap[g.mid]=g; });
     DATA.members.forEach(function(m){
       var g=gmap[m.id]||{};
-      giftModel[m.id]={ ball:!!g.ball, ballD:g.ball||'', style:(g.style||(m.sex==='女'?'女':'男')), size:(g.size||''), shirt:!!g.shirt, shirtD:g.shirt||'', src:(g.src||'') };
+      giftModel[m.id]={ ball:!!g.ball, ballD:g.ball||'', style:(g.style||(m.sex==='女'?'女':'男')), size:(g.size||''), shirt:!!g.shirt, shirtD:g.shirt||'', src:(g.src||''), swap:(g.swap||'') };
     });
   }
   giftEv=giftEvent(); giftScope=false;
@@ -1590,8 +1597,9 @@ function switchGiftTab(t, keepSearch){
 function giftTogHtml(mid,k){
   var g=giftModel[mid], on=!!g[k], d=(k==='ball')?g.ballD:g.shirtD;
   var label=(k==='ball')?'🏷️ 球標+酒':('👕 '+(g.size?((g.style||'')+'款 '+g.size):'尺寸未填'));
-  var cls='gtog'+(on?' on':'')+((k==='shirt'&&!g.size&&!on)?' need':'');
-  return '<button type="button" class="'+cls+'" onclick="giftToggle(\''+mid+'\',\''+k+'\')">'+label+'<small>'+(on?('✓ 已領'+(d?' '+fmtMD(d):'')):'未領')+'</small></button>';
+  var sw=(k==='shirt'&&on&&g.swap);   /* 已領但試穿後要換:黃底標出要換成的尺寸 */
+  var cls='gtog'+(on?' on':'')+((k==='shirt'&&!g.size&&!on)?' need':'')+(sw?' gsw-on':'');
+  return '<button type="button" class="'+cls+'" onclick="giftToggle(\''+mid+'\',\''+k+'\')">'+label+'<small>'+(sw?('🔁 待換 '+esc(g.swap)):(on?('✓ 已領'+(d?' '+fmtMD(d):'')):'未領'))+'</small></button>';
 }
 function giftSelHtml(mid,g){
   return '<select onchange="giftSet(\''+mid+'\',\'style\',this.value)" style="width:62px">'+
@@ -1601,10 +1609,25 @@ function giftSelHtml(mid,g){
     '<select onchange="giftSet(\''+mid+'\',\'src\',this.value)" style="width:82px">'+
       '<option value="">來源?</option>'+GIFT_SRCS.map(function(s){return '<option value="'+s+'"'+(g.src===s?' selected':'')+'>'+(s==='套量'?'實際套量':s==='回覆'?'本人回覆':'推測')+'</option>';}).join('')+'</select>';
 }
-function giftRowCls(g){ return 'grow'+((giftTab==='A'&&g.ball&&g.shirt)?' done':'')+((giftTab==='B'&&!g.size)?' warn':''); }
+/* 待換尺寸:衣服已領、試穿後要換。記「要換成的尺寸」;換好按「✓ 換好了」→ 尺寸改成新的、註記清掉。
+   還沒領的人不需要這個——直接改尺寸就好,所以只在已領(或已有註記)的列出現 */
+function giftSwapHtml(mid,g){
+  if(!(g.shirt||g.swap)) return '';
+  return '<div class="gsw">🔁 試穿後要換成 <select onchange="giftSet(\''+mid+'\',\'swap\',this.value)">'+
+    '<option value="">不用換</option>'+GIFT_SIZES.filter(function(s){return s!==g.size;}).map(function(s){return '<option value="'+s+'"'+(g.swap===s?' selected':'')+'>'+s+'</option>';}).join('')+'</select>'+
+    (g.swap?'<button type="button" class="ghost gsw-ok" onclick="giftSwapDone(\''+mid+'\')">✓ 換好了</button>':'')+'</div>';
+}
+function giftSwapDone(mid){
+  var g=giftModel[mid]; if(!g||!g.swap) return;
+  var from=g.size, m=memById(mid);
+  g.size=g.swap; g.swap=''; g.src='套量'; g.shirt=true;
+  giftRowRefresh(mid); giftTouch(); updateGiftUI(true);
+  toast('✓ '+(m?m.name:'')+' 已換成 '+g.size+(from?'(原 '+from+')':''));
+}
+function giftRowCls(g){ return 'grow'+((giftTab==='A'&&g.ball&&g.shirt)?' done':'')+((giftTab==='B'&&!g.size)?' warn':'')+((giftTab==='B'&&(g.shirt||g.swap))?' gsw-row':''); }
 function giftRowInner(m,g){
   var nm='<div class="nm"'+(m.sex==='女'?' style="color:#C2185B"':'')+'>'+esc(m.name)+'<span class="hc">'+esc(m.cohort||'')+'</span></div>';
-  return nm+((giftTab==='A')?(giftTogHtml(m.id,'ball')+giftTogHtml(m.id,'shirt')):giftSelHtml(m.id,g));
+  return nm+((giftTab==='A')?(giftTogHtml(m.id,'ball')+giftTogHtml(m.id,'shirt')):(giftSelHtml(m.id,g)+giftSwapHtml(m.id,g)));
 }
 function renderGift(){
   var h='';
@@ -1626,12 +1649,17 @@ function giftToggle(mid,k){
     toast('先登記 '+nm+' 實際拿的尺寸,再回「現場發放」點領取'); return;
   }
   g[k]=!g[k];
-  if(!g[k]){ if(k==='ball') g.ballD=''; else g.shirtD=''; }
+  if(!g[k]){ if(k==='ball') g.ballD=''; else { g.shirtD='';
+    if(g.swap){ g.size=g.swap; g.swap=''; toast('舊的收回了:改成未領・尺寸 '+g.size); } } }   /* 衣服收回且有待換 → 等於還沒領新尺寸 */
   giftRowRefresh(mid); giftTouch(); updateGiftUI(true);
 }
 function giftSet(mid,k,v){
   var g=giftModel[mid]; if(!g) return;
-  g[k]=v; giftRowRefresh(mid); giftTouch(); updateGiftUI(true);
+  if(k==='swap' && v && DATA.playVer!==EXPECT_GS){   /* 後端還是舊版:存了也不會留下,先擋 */
+    giftRowRefresh(mid); toast('後端還沒更新,暫時不能記「待換尺寸」(請先部署新版 golf-play.gs)', 4500); return; }
+  g[k]=v;
+  if(k==='size' && g.swap===v) g.swap='';   /* 尺寸直接改成要換的那個 = 已經換了 */
+  giftRowRefresh(mid); giftTouch(); updateGiftUI(true);
 }
 function setGiftFilter(f){ giftFilter=f; updateGiftUI(); }
 function giftMatch(g){
@@ -1640,6 +1668,7 @@ function giftMatch(g){
   if(giftFilter==='done') return !!(g.ball&&g.shirt);
   if(giftFilter==='nosize') return !g.size;
   if(giftFilter==='unsure') return !!g.size&&!giftSure(g);
+  if(giftFilter==='swap') return !!g.swap;
   return true;
 }
 function applyGiftFilter(){
@@ -1651,13 +1680,14 @@ function applyGiftFilter(){
   });
   var em=document.getElementById('giftEmpty');
   em.classList.toggle('hide',shown>0);
-  if(!shown) em.textContent=q?('找不到「'+q+'」'+((giftScope&&giftEv)?'(目前只看出席的人)':'')):((giftFilter==='ballno'||giftFilter==='shirtno')?'🎉 這一項全部發完了':(giftFilter==='nosize'?'✓ 所有人都填好尺寸了':(giftFilter==='unsure'?'✓ 沒有待確認的尺寸':'沒有符合的會員')));
+  if(!shown) em.textContent=q?('找不到「'+q+'」'+((giftScope&&giftEv)?'(目前只看出席的人)':'')):((giftFilter==='ballno'||giftFilter==='shirtno')?'🎉 這一項全部發完了':(giftFilter==='nosize'?'✓ 所有人都填好尺寸了':(giftFilter==='unsure'?'✓ 沒有待確認的尺寸':(giftFilter==='swap'?'✓ 沒有待換的衣服':'沒有符合的會員'))));
 }
 /* 統計+篩選:A=兩項進度條;B=尺寸統計卡(訂購用,可複製)。
    keepRows=true:只更新數字,不重新過濾列——剛點完的人留在原位,點錯可以馬上點回來 */
 function updateGiftUI(keepRows){
-  var tot=0,ballGot=0,shirtGot=0,bothGot=0,noSize=0,unsure=0,cnt={'男':{},'女':{}},guess={'男':{},'女':{}};
+  var tot=0,ballGot=0,shirtGot=0,bothGot=0,noSize=0,unsure=0,nSwap=0,swaps={},cnt={'男':{},'女':{}},guess={'男':{},'女':{}};
   Object.keys(giftModel).forEach(function(mid){ if(!giftIn(mid)) return; var g=giftModel[mid]; tot++;
+    if(g.swap){ nSwap++; var sk=(g.style||'男')+'款 '+(g.size||'?')+'→'+g.swap; swaps[sk]=(swaps[sk]||0)+1; }
     if(g.ball) ballGot++; if(g.shirt) shirtGot++; if(g.ball&&g.shirt) bothGot++;
     if(!g.size) noSize++;
     else { var sty=g.style||'男'; cnt[sty][g.size]=(cnt[sty][g.size]||0)+1;
@@ -1668,6 +1698,7 @@ function updateGiftUI(keepRows){
     var tile=function(t,n){ return '<div class="gp"><div class="t">'+t+'</div><div class="n">'+n+'<small> / '+tot+' 已領'+(tot-n?'・還差 '+(tot-n):'')+'</small></div><div class="bar"><i style="width:'+(tot?Math.round(n/tot*100):0)+'%"></i></div></div>'; };
     st.innerHTML='<div class="gprog">'+tile('🏷️ 球標+酒',ballGot)+tile('👕 衣服',shirtGot)+'</div>';
     pills=[['all','全部',tot],['ballno','球標酒未領',tot-ballGot],['shirtno','衣服未領',tot-shirtGot],['done','都領了',bothGot]];
+    if(nSwap||giftFilter==='swap') pills.push(['swap','🔁 衣服待換',nSwap]);
   } else {
     var rows=['男','女'].map(function(sty){
       var sum=0, tds=GIFT_SIZES.map(function(s){ var n=cnt[sty][s]||0, q=guess[sty][s]||0; sum+=n;
@@ -1678,8 +1709,9 @@ function updateGiftUI(keepRows){
       '<div style="display:flex;align-items:center;margin-bottom:6px"><b style="font-size:14px">📐 尺寸統計'+((giftScope&&giftEv)?'・出席者':'')+'</b>'+(noSize?'<span class="sub" style="margin-left:8px">未填 '+noSize+' 人</span>':'')+
       '<button type="button" class="ghost" onclick="copyGiftStats()" style="margin:0 0 0 auto;padding:5px 10px;font-size:12px;flex:none">📋 複製</button></div>'+
       '<div class="hcptbl-x"><table class="hcptbl" style="margin:0"><thead><tr><th></th>'+GIFT_SIZES.map(function(s){return '<th>'+s+'</th>';}).join('')+'<th>計</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
-      (unsure?'<div class="sub" style="margin-top:5px">(n?)=推測或未標來源的件數,該尺寸建議多備。</div>':'')+'</div>';
-    pills=[['all','全部',tot],['nosize','未填尺寸',noSize],['unsure','尺寸待確認',unsure]];
+      (unsure?'<div class="sub" style="margin-top:5px">(n?)=推測或未標來源的件數,該尺寸建議多備。</div>':'')+
+      (nSwap?'<div class="gsw-list">🔁 試穿後待換 '+nSwap+' 件:'+Object.keys(swaps).map(function(k){return esc(k)+(swaps[k]>1?' ×'+swaps[k]:'');}).join('、')+'<br><span class="sub">上表算的是目前手上的尺寸;要多準備箭頭右邊的尺寸,左邊的會收回。換好後自動更新。</span></div>':'')+'</div>';
+    pills=[['all','全部',tot],['nosize','未填尺寸',noSize],['unsure','尺寸待確認',unsure],['swap','🔁 待換',nSwap]];
   }
   var sc=giftEv?('<button type="button" class="ghost gscope'+(giftScope?' gs-on':'')+'" onclick="toggleGiftScope()">'+(giftScope?'✓ ':'📍 ')+'只看 '+esc(giftEv.name)+' 出席('+giftEv.n+' 人)'+(giftScope?'・點此看全部':'')+'</button>'):'';
   document.getElementById('giftPills').innerHTML=sc+pills.map(function(p){
@@ -1694,8 +1726,9 @@ function stkData(){
   var q=document.getElementById('giftSearch').value.trim().toLowerCase(), out={list:[], nosize:[]};
   giftSorted().forEach(function(m,i){ var g=giftModel[m.id]; if(!g||!giftIn(m.id)||!giftMatch(g)) return;
     if(q && String(m.name).toLowerCase().indexOf(q)<0) return;
-    if(!g.size){ out.nosize.push(m.name); return; }
-    out.list.push({name:m.name, cohort:m.cohort||'', style:(g.style||'男'), size:g.size, k:i}); });
+    var sz=(giftFilter==='swap'&&g.swap)?g.swap:g.size;   /* 只看待換時,貼紙印的是要換給他的新尺寸 */
+    if(!sz){ out.nosize.push(m.name); return; }
+    out.list.push({name:m.name, cohort:m.cohort||'', style:(g.style||'男'), size:sz, k:i}); });
   var so=function(x){ return (x.style==='女'?100:0)+(GIFT_SIZES.indexOf(x.size)<0?50:GIFT_SIZES.indexOf(x.size)); };
   out.list.sort(function(a,b){ return (so(a)-so(b))||(a.k-b.k); });
   return out;
@@ -1706,7 +1739,7 @@ function stkInfoRender(){
   var D=stkData(), n=D.list.length, per=stkRowsN()*3, cnt={'男':{},'女':{}};
   D.list.forEach(function(x){ cnt[x.style][x.size]=(cnt[x.style][x.size]||0)+1; });
   var scope=[(giftScope&&giftEv)?(giftEv.name+'出席'):'全部會員'];
-  if(giftFilter!=='all') scope.push({ballno:'球標酒未領',shirtno:'衣服未領',done:'都領了',nosize:'未填尺寸',unsure:'尺寸待確認'}[giftFilter]||'');
+  if(giftFilter!=='all') scope.push({ballno:'球標酒未領',shirtno:'衣服未領',done:'都領了',nosize:'未填尺寸',unsure:'尺寸待確認',swap:'衣服待換(印新尺寸)'}[giftFilter]||'');
   if(document.getElementById('giftSearch').value.trim()) scope.push('搜尋「'+document.getElementById('giftSearch').value.trim()+'」');
   var h='<b>共 '+n+' 張</b>・'+(n?Math.ceil(n/per):0)+' 頁<br>範圍:'+esc(scope.filter(Boolean).join('・'));
   ['男','女'].forEach(function(sty){ var ps=GIFT_SIZES.filter(function(s){return cnt[sty][s];}).map(function(s){return s+'×'+cnt[sty][s];});
@@ -1744,7 +1777,7 @@ function setGiftSaveState(){
   else { el.className='gsave idle'; el.textContent='自動儲存'; }
 }
 function giftTouch(){ giftDirty=true; giftErr=false; setGiftSaveState(); clearTimeout(giftTimer); giftTimer=setTimeout(giftFlush,1200); }
-function giftRows(){ return Object.keys(giftModel).map(function(mid){ var g=giftModel[mid]; return {mid:mid, ball:!!g.ball, style:g.style||'', size:g.size||'', shirt:!!g.shirt, src:g.src||''}; }); }
+function giftRows(){ return Object.keys(giftModel).map(function(mid){ var g=giftModel[mid]; return {mid:mid, ball:!!g.ball, style:g.style||'', size:g.size||'', shirt:!!g.shirt, src:g.src||'', swap:g.swap||''}; }); }
 function giftFlush(){
   if(giftSaving||!giftDirty) return;
   giftSaving=true; setGiftSaveState(); giftSend(2);
@@ -1766,7 +1799,7 @@ function giftSend(tries){
 function giftMirror(rows){
   var t=giftToday(), old={}; (DATA.gift||[]).forEach(function(g){ old[g.mid]=g; });
   DATA.gift=rows.map(function(r){ var o=old[r.mid]||{};
-    return {mid:r.mid, ball:r.ball?(o.ball||t):'', style:r.style, size:r.size, shirt:r.shirt?(o.shirt||t):'', src:r.src}; });
+    return {mid:r.mid, ball:r.ball?(o.ball||t):'', style:r.style, size:r.size, shirt:r.shirt?(o.shirt||t):'', src:r.src, swap:r.swap||''}; });
   DATA.gift.forEach(function(d){ var g=giftModel[d.mid], chg=false; if(!g) return;
     if(g.ball&&!g.ballD&&d.ball){ g.ballD=d.ball; chg=true; }
     if(g.shirt&&!g.shirtD&&d.shirt){ g.shirtD=d.shirt; chg=true; }
@@ -1781,14 +1814,15 @@ window.addEventListener('beforeunload',function(e){
 function updateGiftTile(){
   var el=document.getElementById('ctGift'), btn=document.getElementById('ctGiftBtn'); if(!el||!btn) return;
   var gmap={}; (DATA.gift||[]).forEach(function(g){ gmap[g.mid]=g; });
-  var tot=DATA.members.length, b=0, s=0;
-  DATA.members.forEach(function(m){ var g=gmap[m.id]||{}; if(!g.ball) b++; if(!g.shirt) s++; });
-  btn.classList.toggle('todo', (b+s)>0); btn.classList.toggle('alldone', tot>0&&(b+s)===0);
-  el.innerHTML=(tot&&(b+s)===0)?'✓ 全部發完':('球標酒未領 '+b+'<br>衣服未領 '+s);
+  var tot=DATA.members.length, b=0, s=0, w=0;
+  DATA.members.forEach(function(m){ var g=gmap[m.id]||{}; if(!g.ball) b++; if(!g.shirt) s++; if(g.swap) w++; });
+  btn.classList.toggle('todo', (b+s+w)>0); btn.classList.toggle('alldone', tot>0&&(b+s+w)===0);
+  el.innerHTML=(tot&&(b+s+w)===0)?'✓ 全部發完':('球標酒未領 '+b+'<br>衣服未領 '+s+(w?'・待換 '+w:''));
 }
 function copyGiftStats(){
-  var cnt={'男':{},'女':{}}, guess={'男':{},'女':{}}, noSize=[], unsure=[], tot=0;
+  var cnt={'男':{},'女':{}}, guess={'男':{},'女':{}}, noSize=[], unsure=[], swapL=[], tot=0;
   DATA.members.forEach(function(m){ var g=giftModel[m.id]; if(!g||!giftIn(m.id)) return; tot++;
+    if(g.swap) swapL.push(m.name+' '+(g.style||'男')+'款 '+(g.size||'?')+'→'+g.swap);
     if(!g.size) noSize.push(m.name);
     else { var sty=g.style||'男'; cnt[sty][g.size]=(cnt[sty][g.size]||0)+1;
       if(!giftSure(g)){ guess[sty][g.size]=(guess[sty][g.size]||0)+1; unsure.push(m.name); } } });
@@ -1800,6 +1834,7 @@ function copyGiftStats(){
   });
   if(unsure.length) lines.push('尺寸待確認/建議多備('+unsure.length+'):'+unsure.join('、'));
   if(noSize.length) lines.push('未填尺寸('+noSize.length+'):'+noSize.join('、'));
+  if(swapL.length) lines.push('試穿後待換('+swapL.length+'):'+swapL.join('、'));
   copyText(lines.join('\n'),'✓ 已複製尺寸統計');
 }
 function copyText(txt,ok){
