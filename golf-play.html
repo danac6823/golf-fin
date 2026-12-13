@@ -512,6 +512,12 @@ td{padding:9px 5px;border-top:1px solid var(--line);vertical-align:top}
 .gsw{flex:1 1 100%;display:flex;align-items:center;gap:6px;font-size:13px;color:#7a5b12;padding:2px 0 0 2px}
 .gsw select{width:86px}
 .gsw .gsw-ok{flex:none;width:auto;margin:0;padding:6px 11px;font-size:12.5px;border-color:#B9D9A0;color:#27500A;font-weight:600}
+.hcptbl tr.gord td{font-size:11.5px;color:var(--sub);background:#FCFBF8}
+.hcptbl tr.gord td.rl{font-weight:400;padding-left:12px}
+.hcptbl tr.gleft td{font-size:12px;font-weight:700;color:#27500A;background:#F3F8EE}
+.hcptbl tr.gleft td.rl{font-weight:600;padding-left:12px;color:var(--txt)}
+.hcptbl tr.gleft td.gl0{color:var(--sub);font-weight:400}
+.hcptbl tr.gleft td.glneg{color:#A32D2D;background:#FCEBEB}
 .gsw-list{margin-top:6px;font-size:13px;line-height:1.7;color:#7a5b12}
 .gtog.need{border-style:dashed;border-color:#E0B36A;background:var(--gold-soft);color:#8A6A1E}
 /* 出席登記:兩欄名字大按鈕(點一下=到場) */
@@ -1114,7 +1120,7 @@ function switchRole(r){ applyRole(r); refresh(); }
 var CACHE_KEY='gp_cache_v1';
 /* 版本對齊:改 golf-play.gs 時,後端 PLAY_VER 與這裡的 EXPECT_GS 一起改;
    後端回報版本對不上 → 頂部黃條提醒重新部署 GAS(抓「貼了舊版/忘了部署」) */
-var GP_BUILD='v2026.12.10a', EXPECT_GS='v2026.12.10';
+var GP_BUILD='v2026.12.13a', EXPECT_GS='v2026.12.10';
 function updateVerBanner(j){
   var el=document.getElementById('verWarn'), gs=j&&j.playVer;
   if(el){ if(gs===EXPECT_GS || user!=='凌華'){ el.classList.add('hide'); el.textContent=''; }   /* 只提醒總幹事:會員看了也不能做什麼 */
@@ -1553,7 +1559,11 @@ function scorePayload(){
    兩個分頁對應兩件事:A 現場發放(一人一列:🏷️球標+酒 / 👕衣服 兩顆大按鈕)、B 尺寸登記(款式/尺寸/來源+訂購統計)。
    變更自動儲存:giftSave 是整表覆寫、同一份狀態重送結果相同,所以失敗可自動重試;右上角顯示儲存狀態 */
 var GIFT_SIZES=['S','M','L','XL','2XL','3XL','5XL'];
-var GIFT_SRCS=['套量','回覆','推測'];   /* 尺寸來源:套量/回覆=確定;推測或未標=建議多備 */
+var GIFT_SRCS=['套量','回覆','推測'];
+/* 第12屆會員禮衣服實際訂購量(2026-12-13 Hana 提供;廠商的 2L/3L/5L = 2XL/3XL/5XL)。男 44+女 31=75 件。
+   補訂或改單時改這裡;尺寸統計用它算「餘」= 訂購 − 登記(待換的算新尺寸),也就是還能拿來更換/備用的件數 */
+var GIFT_ORDER={'男':{'S':2,'M':12,'L':16,'XL':6,'2XL':5,'3XL':2,'5XL':1}, '女':{'S':13,'M':9,'L':3,'XL':4,'2XL':2}};
+function giftOrderSum(sty){ var t=0; GIFT_SIZES.forEach(function(z){ t+=(GIFT_ORDER[sty]||{})[z]||0; }); return t; }   /* 尺寸來源:套量/回覆=確定;推測或未標=建議多備 */
 var giftTab='A', giftFilter='all', giftModel={};
 var giftDirty=false, giftSaving=false, giftErr=false, giftSavedOnce=false, giftTimer=null;
 function giftToday(){ var d=new Date(); return ''+d.getFullYear()+('0'+(d.getMonth()+1)).slice(-2)+('0'+d.getDate()).slice(-2); }
@@ -1685,13 +1695,14 @@ function applyGiftFilter(){
 /* 統計+篩選:A=兩項進度條;B=尺寸統計卡(訂購用,可複製)。
    keepRows=true:只更新數字,不重新過濾列——剛點完的人留在原位,點錯可以馬上點回來 */
 function updateGiftUI(keepRows){
-  var tot=0,ballGot=0,shirtGot=0,bothGot=0,noSize=0,unsure=0,nSwap=0,swaps={},cnt={'男':{},'女':{}},guess={'男':{},'女':{}};
+  var tot=0,ballGot=0,shirtGot=0,bothGot=0,noSize=0,unsure=0,nSwap=0,swaps={},cnt={'男':{},'女':{}},guess={'男':{},'女':{}},fin={'男':{},'女':{}};
   Object.keys(giftModel).forEach(function(mid){ if(!giftIn(mid)) return; var g=giftModel[mid]; tot++;
     if(g.swap){ nSwap++; var sk=(g.style||'男')+'款 '+(g.size||'?')+'→'+g.swap; swaps[sk]=(swaps[sk]||0)+1; }
     if(g.ball) ballGot++; if(g.shirt) shirtGot++; if(g.ball&&g.shirt) bothGot++;
     if(!g.size) noSize++;
     else { var sty=g.style||'男'; cnt[sty][g.size]=(cnt[sty][g.size]||0)+1;
       if(!giftSure(g)){ unsure++; guess[sty][g.size]=(guess[sty][g.size]||0)+1; } }
+    var fz=g.swap||g.size; if(fz){ var fs=g.style||'男'; fin[fs][fz]=(fin[fs][fz]||0)+1; }   /* 最後要拿的尺寸(待換的算新尺寸) */
   });
   var pills, st=document.getElementById('giftStats');
   if(giftTab==='A'){
@@ -1703,13 +1714,21 @@ function updateGiftUI(keepRows){
     var rows=['男','女'].map(function(sty){
       var sum=0, tds=GIFT_SIZES.map(function(s){ var n=cnt[sty][s]||0, q=guess[sty][s]||0; sum+=n;
         return '<td'+(n?'':' style="color:var(--sub)"')+'>'+(n?(n+(q?'<span style="color:var(--warn)">('+q+'?)</span>':'')):'·')+'</td>'; }).join('');
-      return '<tr><td class="rl">'+sty+'款</td>'+tds+'<td><b>'+sum+'</b></td></tr>';
+      var h1='<tr><td class="rl">'+sty+'款</td>'+tds+'<td><b>'+sum+'</b></td></tr>';
+      if(giftScope&&giftEv) return h1;   /* 只看出席者時不比訂購量(訂的是全體的) */
+      var os=0, ls=0, od=GIFT_ORDER[sty]||{};
+      var otd=GIFT_SIZES.map(function(z){ var q=od[z]||0; os+=q; return '<td>'+(q||'·')+'</td>'; }).join('');
+      var ltd=GIFT_SIZES.map(function(z){ var q=od[z]||0, need=fin[sty][z]||0, left=q-need; ls+=left;
+        return (!q&&!need)?'<td class="gl0">·</td>':('<td class="'+(left<0?'glneg':(left===0?'gl0':''))+'">'+(left<0?('缺'+(-left)):left)+'</td>'); }).join('');
+      return h1+'<tr class="gord"><td class="rl">訂購</td>'+otd+'<td>'+os+'</td></tr>'+
+        '<tr class="gleft"><td class="rl">餘</td>'+ltd+'<td class="'+(ls<0?'glneg':'')+'">'+(ls<0?('缺'+(-ls)):ls)+'</td></tr>';
     }).join('');
     st.innerHTML='<div class="card" style="padding:10px 12px;margin:0 0 8px">'+
       '<div style="display:flex;align-items:center;margin-bottom:6px"><b style="font-size:14px">📐 尺寸統計'+((giftScope&&giftEv)?'・出席者':'')+'</b>'+(noSize?'<span class="sub" style="margin-left:8px">未填 '+noSize+' 人</span>':'')+
       '<button type="button" class="ghost" onclick="copyGiftStats()" style="margin:0 0 0 auto;padding:5px 10px;font-size:12px;flex:none">📋 複製</button></div>'+
       '<div class="hcptbl-x"><table class="hcptbl" style="margin:0"><thead><tr><th></th>'+GIFT_SIZES.map(function(s){return '<th>'+s+'</th>';}).join('')+'<th>計</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
       (unsure?'<div class="sub" style="margin-top:5px">(n?)=推測或未標來源的件數,該尺寸建議多備。</div>':'')+
+      ((giftScope&&giftEv)?'':'<div class="sub" style="margin-top:5px">餘=訂購−登記(待換的已算成新尺寸):這個數字就是還能拿來更換或備用的件數,「缺」=不夠。'+(noSize?'未填尺寸的 '+noSize+' 人還沒算進去。':'')+'</div>')+
       (nSwap?'<div class="gsw-list">🔁 試穿後待換 '+nSwap+' 件:'+Object.keys(swaps).map(function(k){return esc(k)+(swaps[k]>1?' ×'+swaps[k]:'');}).join('、')+'<br><span class="sub">上表算的是目前手上的尺寸;要多準備箭頭右邊的尺寸,左邊的會收回。換好後自動更新。</span></div>':'')+'</div>';
     pills=[['all','全部',tot],['nosize','未填尺寸',noSize],['unsure','尺寸待確認',unsure],['swap','🔁 待換',nSwap]];
   }
@@ -1820,8 +1839,9 @@ function updateGiftTile(){
   el.innerHTML=(tot&&(b+s+w)===0)?'✓ 全部發完':('球標酒未領 '+b+'<br>衣服未領 '+s+(w?'・待換 '+w:''));
 }
 function copyGiftStats(){
-  var cnt={'男':{},'女':{}}, guess={'男':{},'女':{}}, noSize=[], unsure=[], swapL=[], tot=0;
+  var cnt={'男':{},'女':{}}, guess={'男':{},'女':{}}, fin={'男':{},'女':{}}, noSize=[], unsure=[], swapL=[], tot=0;
   DATA.members.forEach(function(m){ var g=giftModel[m.id]; if(!g||!giftIn(m.id)) return; tot++;
+    var fz=g.swap||g.size; if(fz){ var fs=g.style||'男'; fin[fs][fz]=(fin[fs][fz]||0)+1; }
     if(g.swap) swapL.push(m.name+' '+(g.style||'男')+'款 '+(g.size||'?')+'→'+g.swap);
     if(!g.size) noSize.push(m.name);
     else { var sty=g.style||'男'; cnt[sty][g.size]=(cnt[sty][g.size]||0)+1;
@@ -1835,6 +1855,9 @@ function copyGiftStats(){
   if(unsure.length) lines.push('尺寸待確認/建議多備('+unsure.length+'):'+unsure.join('、'));
   if(noSize.length) lines.push('未填尺寸('+noSize.length+'):'+noSize.join('、'));
   if(swapL.length) lines.push('試穿後待換('+swapL.length+'):'+swapL.join('、'));
+  if(!(giftScope&&giftEv)) ['男','女'].forEach(function(sty){ var od=GIFT_ORDER[sty]||{}, a=[], b=[];
+    GIFT_SIZES.forEach(function(z){ var left=(od[z]||0)-(fin[sty][z]||0); if(left>0) a.push(z+'×'+left); else if(left<0) b.push(z+'×'+(-left)); });
+    lines.push(sty+'款 訂購 '+giftOrderSum(sty)+' 件・可更換/備用:'+(a.length?a.join('、'):'無')+(b.length?'・不夠:'+b.join('、'):'')); });
   copyText(lines.join('\n'),'✓ 已複製尺寸統計');
 }
 function copyText(txt,ok){
