@@ -197,7 +197,7 @@ body.appOn{padding-bottom:92px}
       <p class="sub" style="padding:0 6px 6px">金流總覽(可點入明細)</p>
       <div id="homeFlow"></div>
     </div>
-    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-17b</p>
+    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-17c</p>
   </div>
 
   <div id="memberSec" class="hide">
@@ -608,7 +608,8 @@ function navSync(t){
 function navBadge(){
   var bd=document.getElementById('navBdg');
   if(!bd) return;
-  if(pendCount>0){ bd.textContent=pendCount; bd.classList.remove('hide'); }
+  var n=pendCount+(user==='允甄'?rcvItems().length:0);
+  if(n>0){ bd.textContent=n; bd.classList.remove('hide'); }
   else bd.classList.add('hide');
 }
 
@@ -689,8 +690,11 @@ function renderTodos(){
     if(pendCount>0 && user!=='麗娜'){
       cards.push(todoCard('#1F3864','#fff','#1F3864',
         (user==='允甄'?'⏳ '+pendCount+' 筆請款待匯款':'📣 '+pendCount+' 筆已匯款待通知廠商'),
-        '點此前往付款請求處理', function(){ showTab('pay'); }));
+        '點此前往付款請求處理', function(){ payTab='req'; showTab('pay'); }));
     }
+    var rc=rcvItems();
+    if(rc.length){ var kinds=Object.keys(RCV_T).map(function(t){ var k=rc.filter(function(x){return x.t===t;}).length; return k?RCV_T[t][0]+' '+k:''; }).filter(Boolean).join('・');
+      cards.push(todoCard('#E3F1E4','#1E5B2A','#B5D6B9','🏦 '+rc.length+' 筆收款待'+(user==='允甄'?'確認':'允甄確認'),kinds+' — '+(user==='允甄'?'點此對銀行明細確認':user==='凌華'?'點此查看、提醒允甄':'點此查看'), function(){ payTab='inbox'; showTab('pay'); })); }
     var unc=(lastData.overview&&lastData.overview.teamSpend&&lastData.overview.teamSpend['待分類'])||0;
     if(unc>0 && user!=='麗娜'){
       cards.push(todoCard('#FCEBEB','#791F1F','#E7B9B9',
@@ -2469,7 +2473,9 @@ function memberConfirm(mid){
   if(!confirm('確認 '+m.name+'('+m.cohort+')已繳 NT$ '+money(m.due)+(isHalfFee(m.due)?'('+HALF_LABEL+')':'')+'?\n將同時:①名冊改已繳(今日) ②總帳入一筆會費收入(帳屬本年度)\n※若此筆先前已手動入過帳,請按取消,改至試算表更新名冊即可')) return;
   api({action:'memberConfirm',memberId:mid}).then(function(j){
     toast('✓ '+m.name+' 已繳,已入帳 '+j.txnId+'(+'+money(j.amount)+')');
-    memberCache=null; loadMembers(renderMembers); refresh();
+    var td=new Date(), ymd=String(td.getFullYear()*10000+(td.getMonth()+1)*100+td.getDate());
+    m.status='已繳'; m.confirm=ymd; m.note=(m.note?m.note+';':'')+'允甄確認 '+ymd;   /* 與後端寫入的內容相同,不必再重讀整份名冊 */
+    renderMembers(); rcvSync(); refresh();
   }).catch(function(e){ toast('失敗:'+e.message); });
 }
 
@@ -3263,6 +3269,8 @@ function statusChip(s){
   return '<span class="chip '+x[0]+'">'+x[1]+'</span>';
 }
 
+var goRcv = /[?&]go=rcv(&|$)/.test(location.search);
+if(goRcv) history.replaceState(null,'',location.pathname);
 var deepLink = (function(){
   var sp = new URLSearchParams(location.search);
   var d = { ref: sp.get('ref'), act: sp.get('act') };
@@ -3271,6 +3279,7 @@ var deepLink = (function(){
 })();
 
 function handleDeepLink(){
+  if(goRcv && lastData){ goRcv=false; payTab='inbox'; showTab('pay'); }   /* 「提醒允甄」的連結:?go=rcv 直達收款確認 */
   if(!deepLink || !lastData) return;
   var dl = deepLink; deepLink = null;
   showTab('pay');
@@ -3362,57 +3371,115 @@ function cashOffsetGo(id){
 function incomeConfirmGo(id){
   if(!confirm('確認這筆錢已進銀行戶頭(匯款入帳/現金・LINE Pay 已存入)?確認後狀態改為「已對帳」並通知凌華')) return;
   api({action:'incomeConfirm', txnId:id})
-    .then(function(){ toast('✓ 已對帳,已通知凌華'); refresh(); })
+    .then(function(){ toast('✓ 已對帳,已通知凌華'); ((lastData&&lastData.recent)||[]).forEach(function(r){ if(r.id===id) r.status='已對帳'; }); rcvSync(); refresh(); })
     .catch(function(e){ toast('失敗:'+e.message, 5000); });
 }
 
 /* ===== 國外賽報名匯款:即時讀報名回覆表,允甄核對銀行後按確認 → 公帳代收款 ===== */
 var tripPay=null, tripBusy=false, tripErr='', tripEdit=false;
-function tripReload(){ tripPay=null; tripErr=''; tripPaint(); }
-function tripPaint(){
-  var el=document.getElementById('tripPayBox'); if(!el) return;
-  var ttl=function(t){ return '<div style="display:flex;align-items:center;gap:8px;margin:12px 0 6px"><p style="font-size:13px;font-weight:600;color:#1F3864;margin:0;flex:1">✈️ '+t+'</p>'+
-    (tripBusy?'':'<button class="ghost" style="width:auto;margin:0;padding:4px 10px;font-size:12px" onclick="tripReload()">↻ 重讀</button>')+'</div>'; };
-  if(!tripPay && !tripErr){
-    el.innerHTML=ttl('國外賽報名匯款')+'<div class="card"><p class="sub">讀取報名表中…</p></div>';
-    if(tripBusy) return; tripBusy=true;
-    api({action:'tripPayList'}).then(function(j){ if(!Array.isArray(j.items)) throw new Error('回應格式不符,請再試一次'); tripPay=j; })
-      .catch(function(e){ tripErr=e.message||'讀取失敗'; }).then(function(){ tripBusy=false; tripPaint(); });
-    return;
-  }
-  var old=/未知動作/.test(tripErr);
-  if(old && user!=='凌華'){ el.innerHTML=''; return; }
-  var form='';
-  if(user==='凌華' && !old && (tripEdit || (tripPay&&!tripPay.configured) || tripErr)){
-    form='<div class="card"><b style="font-size:13px">連結國外賽報名表</b>'+
-      '<label>回覆試算表的網址(表單→回覆→在試算表中查看)</label><input type="text" id="tripUrl" placeholder="https://docs.google.com/spreadsheets/d/…">'+
-      '<label>代收款掛哪個活動</label>'+actField('tripAct', (tripPay&&tripPay.act)||actNames().filter(function(a){return /國外/.test(a);})[0]||'', '請選活動')+
-      '<button class="btn" id="tripBtn" onclick="tripSave()">連結</button>'+
-      '<p class="sub" style="font-size:11.5px;margin-top:6px">只讀姓名、身分、後5碼、匯款日期、金額和合併匯款說明,其他欄位(含台胞證)不會讀。</p></div>';
-  }
-  if(tripErr){ el.innerHTML=ttl('國外賽報名匯款')+'<div class="card"><p class="sub" style="color:#A32D2D">'+(old?'後端還沒更新,請先部署新版 Code.gs(GAS 的「程式碼.gs」)':esc(tripErr))+'</p></div>'+form; return; }
-  if(!tripPay.configured){ el.innerHTML=user==='凌華'?ttl('國外賽報名匯款')+form:''; return; }
-  var it=tripPay.items, wait=[], done=[], none=[];
-  it.forEach(function(p,i){ (p.txn?done:(p.pay?wait:none)).push({p:p,i:i}); });
-  var sum=function(a,f){ return a.reduce(function(s,x){ return s+(Number(f(x.p))||0); },0); };
-  var h=ttl('國外賽匯款待確認('+wait.length+')'+(wait.length?'・'+money(sum(wait,function(p){return p.amt;})):''));
-  wait.forEach(function(x){ var p=x.p, w=[];
-    if(!p.amt) w.push('表單金額寫「'+p.raw+'」,請填實際入帳金額');
-    if(p.same) w.push('後5碼、日期、金額跟 '+p.same+' 一樣,可能是同一筆合併匯款');
-    if(p.prev) w.push('這位之前已確認過 '+p.prev+',請確認銀行有另外這一筆(對方也可能是把原本的金額改掉,這時只填新增的差額)');
-    if(p.maybe) w.push('帳上已有同名同金額的代收款 '+p.maybe+',可能已經登過');
-    h+='<div class="card" style="background:#FFFBF0;border-color:#E8D9B0;padding:9px 12px;margin-bottom:6px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
-      '<div style="flex:1;min-width:0"><b style="font-size:13px">'+esc(p.name)+'</b>'+(p.kind?' <span class="sub" style="font-size:11px">'+esc(p.kind)+(p.host?'・邀請人 '+esc(p.host):'')+'</span>':'')+
-      '<p class="sub" style="font-size:11.5px;margin-top:2px">'+(p.payD?'匯款日 '+d8fmt(p.payD):'未填匯款日')+'・'+(p.last5?'後5碼 <b style="font-family:monospace">'+esc(p.last5)+'</b>':'未填後5碼')+(p.memo?'<br>💬 '+esc(p.memo):'')+'</p></div>'+
-      '<b class="amt-in" style="white-space:nowrap">'+(p.amt?'+'+money(p.amt):'?')+'</b>'+
-      (user==='允甄'?'<button class="btn" style="width:auto;padding:8px 12px;margin:0;font-size:12px" onclick="tripConfirmGo('+x.i+')">✓ 已入帳</button>':'')+'</div>'+
-      (w.length?'<p style="font-size:11.5px;color:#A32D2D;margin-top:5px">⚠️ '+w.map(esc).join('<br>⚠️ ')+'</p>':'')+'</div>'; });
-  if(!wait.length) h+='<div class="card"><p class="sub">✅ 沒有待確認的國外賽匯款</p></div>';
-  if(done.length) h+='<details class="card" style="padding:9px 12px;margin-bottom:6px"><summary class="sub" style="cursor:pointer">已確認 '+done.length+' 筆・'+money(sum(done,function(p){return p.paid;}))+'</summary>'+
-    done.map(function(x){ return '<p class="sub" style="font-size:12px;margin-top:4px">'+esc(x.p.name)+' '+money(x.p.paid)+'・'+esc(x.p.txn)+'</p>'; }).join('')+'</details>';
-  if(none.length) h+='<p class="sub" style="font-size:12px;margin:2px 2px 8px">已報名、沒有匯款金額('+none.length+'):'+none.map(function(x){ return esc(x.p.name)+(x.p.memo?'('+esc(x.p.memo)+')':''); }).join('、')+'</p>';
-  if(user==='凌華') h+=form||'<button class="ghost" style="width:auto;margin:0;padding:5px 11px;font-size:12px" onclick="tripEdit=true;tripPaint()">⚙️ 換報名表或活動</button>';
+function tripReload(){ tripPay=null; tripErr=''; tripFetch(); rcvPaint(); tripPaint(); }
+function tripFetch(){
+  if(tripBusy) return; tripBusy=true;
+  api({action:'tripPayList'}).then(function(j){ if(!Array.isArray(j.items)) throw new Error('回應格式不符,請再試一次'); tripPay=j; tripErr=''; })
+    .catch(function(e){ tripErr=e.message||'讀取失敗'; })
+    .then(function(){ tripBusy=false; tripPaint(); rcvSync(); });
+}
+/* ===== 收款確認(允甄):不同來源的收款併成一張清單,直接在這裡確認 =====
+   fee=名冊待核會費|trip=國外賽報名表|coll=代收款待對帳|other=其他入帳;cash=現金/LINE Pay(要存進戶頭) */
+var rcvQ='', rcvT='all';
+var RCV_T={fee:['會費','#E6F1FB','#0C447C'],trip:['國外賽','#EEEDFE','#3C3489'],coll:['代收款','#FAEEDA','#854F0B'],other:['其他','#F1F3F6','#445']};
+function rcvItems(){
+  var a=[], isCash=function(m){ return m==='現金'||m==='LINE Pay'; };
+  (memberCache||[]).forEach(function(m){ if(m.status!=='⚠️待核') return;
+    a.push({t:'fee',title:m.name,sub:(m.cohort||'')+(isHalfFee(m.due)?'・半年會費':'・全年會費'),last5:(m.last5&&m.last5!=='—')?String(m.last5):'',date:0,amt:Number(m.due)||0,
+      cash:isCash(m.method),method:m.method,memo:m.note,w:[],btn:isCash(m.method)?'✓ 已收到':'✓ 已入帳',go:"memberConfirm('"+m.id+"')"}); });
+  ((tripPay&&tripPay.configured&&tripPay.items)||[]).forEach(function(p,i){ if(p.txn||!p.pay) return;
+    a.push({t:'trip',title:p.name,sub:(p.kind||'')+(p.host?'・邀請人 '+p.host:''),last5:p.last5,date:p.payD,amt:p.amt,cash:false,method:'匯款',memo:p.memo,w:tripWarn(p),btn:'✓ 已入帳',go:'tripConfirmGo('+i+')'}); });
+  ((lastData&&lastData.recent)||[]).forEach(function(r){ if(r.voided||(r.status!=='待對帳'&&r.status!=='待存入')) return;
+    var c=r.status==='待存入';
+    a.push({t:r.cat==='代收款'?'coll':(r.cat==='會費收入'?'fee':'other'),title:r.desc,sub:r.cat+(r.act?'・🎯'+r.act:'')+'・'+r.id+(/Lina/.test(r.pool)?'・Lina贊助池':''),last5:r.last5||'',date:r.date,amt:r.income,
+      cash:c,method:r.method,memo:'',w:[],btn:c?'💰 已存入':'✓ 已入帳',go:"incomeConfirmGo('"+r.id+"')",off:c?r.id:''}); });
+  a.forEach(function(x){ if(!x.last5||x.cash) return; var s=a.filter(function(y){ return !y.cash&&y.last5===x.last5; }); if(s.length>1){ x.mateN=s.length; x.mateSum=s.reduce(function(t,y){return t+(y.amt||0);},0); } });
+  return a.sort(function(x,y){ return (Number(y.date)||0)-(Number(x.date)||0); });
+}
+function rcvHit(x){
+  if(rcvT!=='all'&&x.t!==rcvT) return false;
+  var q=rcvQ.trim().replace(/[,,\s]/g,'').toLowerCase(); if(!q) return true;
+  return (x.title+'|'+x.sub+'|'+(x.memo||'')).replace(/\s/g,'').toLowerCase().indexOf(q)>=0 || String(x.last5).indexOf(q)>=0 || String(x.amt).indexOf(q)===0;
+}
+function rcvSet(t){ rcvT=t; rcvPaint(); }
+function rcvFind(l5){ rcvQ=l5; rcvT='all'; rcvPaint(); window.scrollTo(0,0); }
+/* 資料到齊或確認後:更新清單、分頁數字、底部紅點、首頁待辦 */
+function rcvSync(){ navBadge(); if(curTab==='pay') renderReqs(); else if(curTab==='home') renderHome(); }
+function rcvPaint(focus){
+  var el=document.getElementById('rcvBox'); if(!el) return;
+  var a=rcvItems(), n={all:a.length}, ok=user==='允甄'; a.forEach(function(x){ n[x.t]=(n[x.t]||0)+1; });
+  if(rcvT!=='all'&&!n[rcvT]) rcvT='all';
+  el.innerHTML=(ok?'':'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><p class="sub" style="flex:1;margin:0;font-size:12px">由財務允甄核對銀行後確認,這裡可以查看進度。</p>'+
+      (user==='凌華'&&a.length?'<button class="btn" style="width:auto;margin:0;padding:9px 13px;font-size:12.5px;background:#06A94D;flex:none" onclick="rcvRemind()">📣 提醒允甄</button>':'')+'</div>')+
+    '<input type="text" id="rcvQ" autocomplete="off" placeholder="'+(ok?'🔍 照銀行明細輸入後5碼、金額或姓名':'🔍 搜尋姓名、後5碼或金額')+'" value="'+esc(rcvQ)+'" oninput="rcvQ=this.value;rcvList()" style="margin-bottom:8px">'+
+    '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">'+['all','fee','trip','coll','other'].filter(function(t){ return t==='all'||n[t]; }).map(function(t){ var on=rcvT===t;
+      return '<button class="ghost" onclick="rcvSet(\''+t+'\')" style="width:auto;margin:0;padding:6px 12px;font-size:12.5px;border-radius:999px;'+(on?'background:#1F3864;color:#fff':'')+'">'+(t==='all'?'全部':RCV_T[t][0])+' '+(n[t]||0)+'</button>'; }).join('')+'</div>'+
+    '<div id="rcvList"></div>';
+  rcvList();
+  if(focus){ var q=document.getElementById('rcvQ'); q.focus(); try{ q.setSelectionRange(q.value.length,q.value.length); }catch(e){} }
+}
+function rcvList(){
+  var el=document.getElementById('rcvList'); if(!el) return;
+  var all=rcvItems(), a=all.filter(rcvHit), h='', sum=function(b){ return b.reduce(function(t,x){return t+(x.amt||0);},0); };
+  if(rcvQ.trim()) h+='<p class="sub" style="font-size:12.5px;margin:0 2px 8px">'+(a.length?'符合 <b>'+a.length+'</b> 筆・合計 <b>'+money(sum(a))+'</b>':'找不到符合的收款。可能還沒登記,或對方填的後5碼/金額跟銀行不同,試試改用姓名找。')+' <a href="javascript:void(0)" onclick="rcvQ=\'\';rcvPaint()" style="color:#1F3864">清除</a></p>';
+  var card=function(x){ var T=RCV_T[x.t];
+    return '<div class="card" style="padding:9px 12px;margin-bottom:6px;border-left:4px solid '+T[2]+'"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
+      '<div style="flex:1;min-width:0"><span style="font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;margin-right:5px;background:'+T[1]+';color:'+T[2]+'">'+T[0]+'</span><b style="font-size:13.5px">'+esc(x.title)+'</b>'+
+      '<p class="sub" style="font-size:11.5px;margin-top:3px">'+(x.date?d8fmt(x.date)+'・':'')+(x.cash?'💵 '+esc(x.method||'現金'):(x.last5?'後5碼 <b style="font-family:monospace;font-size:13px;color:#1c1c1e">'+esc(x.last5)+'</b>':'未填後5碼'))+'</p>'+
+      (x.sub?'<p class="sub" style="font-size:11.5px;margin-top:1px">'+esc(x.sub)+'</p>':'')+(x.memo?'<p class="sub" style="font-size:11px;margin-top:1px">💬 '+esc(x.memo)+'</p>':'')+'</div>'+
+      '<div style="text-align:right;flex:none"><b class="amt-in" style="display:block;white-space:nowrap;font-size:15px;margin-bottom:5px">'+(x.amt?'+'+money(x.amt):'?')+'</b>'+
+      (user==='允甄'?'<button class="btn" style="width:auto;padding:8px 12px;margin:0;font-size:12px" onclick="'+x.go+'">'+x.btn+'</button>':'<span style="font-size:11.5px;color:#8a5a00;white-space:nowrap">'+(x.cash?(x.t==='fee'&&!x.off?'⏳ 待確認':'💰 待存入'):'⏳ 待確認')+'</span>')+'</div></div>'+
+      (x.mateN&&rcvQ.trim()!==x.last5?'<p style="font-size:11.5px;margin-top:5px"><a href="javascript:void(0)" onclick="rcvFind(\''+String(x.last5).replace(/\D/g,'')+'\')" style="color:#1F3864">🔗 同後5碼共 '+x.mateN+' 筆・合計 '+money(x.mateSum)+',可能一起匯 ›</a></p>':'')+
+      (x.w.length?'<p style="font-size:11.5px;color:#A32D2D;margin-top:5px">⚠️ '+x.w.map(esc).join('<br>⚠️ ')+'</p>':'')+
+      (x.off&&user!=='麗娜'?'<button class="ghost" style="width:auto;padding:5px 10px;margin:6px 0 0;font-size:11.5px" onclick="cashOffsetGo(\''+x.off+'\')">🔄 這筆現金已拿去支付・不存入</button>':'')+'</div>'; };
+  [['🏦 匯款・對銀行明細',false,'#1F3864'],['💵 現金/LINE Pay・要存進戶頭',true,'#a3512d']].forEach(function(g){
+    var b=a.filter(function(x){ return x.cash===g[1]; }); if(!b.length) return;
+    h+='<p style="font-size:13px;font-weight:600;margin:8px 0 6px;color:'+g[2]+'">'+g[0]+'('+b.length+')・'+money(sum(b))+'</p>'+b.map(card).join(''); });
+  if(!memberCache||tripBusy) h+='<p class="sub" style="font-size:12px;margin:4px 2px">⟳ 讀取'+(!memberCache?'會員名冊':'國外賽報名表')+'中,清單可能還沒到齊…</p>';
+  else if(!all.length) h+='<div class="card"><p class="sub">✅ 收款都確認完了</p></div>';
+  if(tripErr&&!/未知動作|無權限/.test(tripErr)&&user!=='麗娜') h+='<div class="card"><p class="sub" style="color:#A32D2D">國外賽報名表:'+esc(tripErr)+'</p></div>';
+  if(tripPay&&tripPay.configured&&!rcvQ.trim()&&(rcvT==='all'||rcvT==='trip')){
+    var done=tripPay.items.filter(function(p){return p.txn;}), none=tripPay.items.filter(function(p){return !p.txn&&!p.pay;});
+    h+='<p class="sub" style="font-size:12px;margin:8px 2px">✈️ 國外賽:已確認 '+done.length+' 筆・'+money(done.reduce(function(t,p){return t+(Number(p.paid)||0);},0))+
+      (none.length?'<br>已報名、沒有匯款金額('+none.length+'):'+none.map(function(p){ return esc(p.name)+(p.memo?'('+esc(p.memo)+')':''); }).join('、'):'')+
+      ' <a href="javascript:void(0)" onclick="tripReload()" style="color:#1F3864">↻ 重讀報名表</a></p>'; }
   el.innerHTML=h;
+}
+/* 提醒允甄:把目前畫面上的清單(含篩選)整理成一則訊息+直達連結。不放後5碼,傳錯對象也不會外流帳號資訊 */
+function rcvText(){
+  var a=rcvItems().filter(rcvHit), bank=a.filter(function(x){return !x.cash;}), cash=a.filter(function(x){return x.cash;});
+  var part=function(b,t){ if(!b.length) return ''; var L=b.slice(0,15).map(function(x){ return '・'+RCV_T[x.t][0]+' '+x.title+' '+(x.amt?money(x.amt):'(金額待確認)'); });
+    if(b.length>15) L.push('…還有 '+(b.length-15)+' 筆');
+    return '\n'+t+'('+b.length+' 筆・'+money(b.reduce(function(s,x){return s+(x.amt||0);},0))+')\n'+L.join('\n')+'\n'; };
+  return '允甄,有 '+a.length+' 筆收款再麻煩你確認 🙏\n'+part(bank,'🏦 匯款,請對銀行明細')+part(cash,'💵 現金/LINE Pay,要存進戶頭')+'\n👉 點這裡直接確認:\n'+location.origin+location.pathname+'?go=rcv';
+}
+function rcvRemind(){
+  if(!rcvItems().filter(rcvHit).length){ toast('目前篩選沒有收款可提醒'); return; }
+  var t=rcvText(), copy=function(){ (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){ toast('✓ 已複製提醒文字,到 LINE 貼給允甄',3500); },function(){ prompt('複製這段傳給允甄:',t); }); };
+  if(navigator.share) navigator.share({text:t}).catch(function(e){ if(!e||e.name!=='AbortError') copy(); }); else copy();
+}
+function tripWarn(p){ var w=[];
+  if(!p.amt) w.push('表單金額寫「'+p.raw+'」,請填實際入帳金額');
+  if(p.same) w.push('後5碼、日期、金額跟 '+p.same+' 一樣,可能是同一筆合併匯款');
+  if(p.prev) w.push('這位之前已確認過 '+p.prev+',請確認銀行有另外這一筆(對方也可能是把原本的金額改掉,這時只填新增的差額)');
+  if(p.maybe) w.push('帳上已有同名同金額的代收款 '+p.maybe+',可能已經登過');
+  return w; }
+function tripPaint(){   /* 凌華:國外賽報名表連結設定(匯款清單本身在收款確認裡) */
+  var el=document.getElementById('tripPayBox'); if(!el) return;
+  if(user!=='凌華' || (!tripPay && !tripErr)){ el.innerHTML=''; return; }
+  if(/未知動作/.test(tripErr)){ el.innerHTML='<div class="card"><p class="sub" style="color:#A32D2D">國外賽報名匯款:後端還沒更新,請先部署新版 Code.gs(GAS 的「程式碼.gs」)</p></div>'; return; }
+  if(!tripEdit && !tripErr && tripPay.configured){ el.innerHTML='<button class="ghost" style="width:auto;margin:8px 0;padding:5px 11px;font-size:12px" onclick="tripEdit=true;tripPaint()">⚙️ 換國外賽報名表或活動</button>'; return; }
+  el.innerHTML='<div class="card" style="margin-top:8px"><b style="font-size:13px">✈️ 連結國外賽報名表</b>'+
+    '<label>回覆試算表的網址(表單→回覆→在試算表中查看)</label><input type="text" id="tripUrl" placeholder="https://docs.google.com/spreadsheets/d/…">'+
+    '<label>代收款掛哪個活動</label>'+actField('tripAct', (tripPay&&tripPay.act)||actNames().filter(function(a){return /國外/.test(a);})[0]||'', '請選活動')+
+    '<button class="btn" id="tripBtn" onclick="tripSave()">連結</button>'+
+    '<p class="sub" style="font-size:11.5px;margin-top:6px">只讀姓名、身分、後5碼、匯款日期、金額和合併匯款說明,其他欄位(含台胞證)不會讀。</p></div>';
 }
 function tripSave(){
   var u=document.getElementById('tripUrl').value.trim(), a=document.getElementById('tripAct').value.trim(), b=document.getElementById('tripBtn');
@@ -3426,12 +3493,16 @@ function tripConfirmGo(i){
   if((p.same||p.maybe||p.prev) && !confirm('⚠️ '+p.name+':'+(p.prev?'之前已確認過 '+p.prev:p.maybe?'帳上已有同名同金額的代收款 '+p.maybe:'跟 '+p.same+' 的後5碼、日期、金額一樣,可能是同一筆合併匯款')+'。\n確定銀行另外有這筆錢?')) return;
   var v=prompt(p.name+'・後5碼 '+(p.last5||'未填')+'\n銀行實際入帳金額(會登成公帳代收款):', p.amt||''); if(v===null) return;
   var n=Number(String(v).replace(/[,\s]/g,'')); if(!(n>0)||Math.round(n)!==n){ toast('請填正確的金額'); return; }
-  api({action:'tripPayConfirm',key:p.key,amount:n}).then(function(j){ toast('✓ '+p.name+' 已入帳 '+j.txnId+'(+'+money(j.amount)+')'); tripPay=null; refresh(); tripPaint(); })
+  api({action:'tripPayConfirm',key:p.key,amount:n}).then(function(j){ toast('✓ '+p.name+' 已入帳 '+j.txnId+'(+'+money(j.amount)+')'); p.txn=j.txnId; p.paid=j.amount; rcvSync(); refresh(); })
     .catch(function(e){ toast('失敗:'+e.message,5000); });
 }
 function renderReqs(){
+  var rcvFocus=!!(document.activeElement&&document.activeElement.id==='rcvQ');   /* 背景更新重畫時,正在搜尋的游標要留著 */
   var el=document.getElementById('reqList'); el.innerHTML='';
   if(!lastData||!lastData.reqs){ el.innerHTML='<p class="sub">載入中…</p>'; return; }
+  if(user==='麗娜') payTab='inbox';   /* 會長只看收款清單,不看請款單操作 */
+  if(!memberCache) loadMembers(function(){ if(curTab==='pay') renderReqs(); });
+  document.getElementById('pageTitle').textContent=payTab==='inbox'?'🏦 收款確認':PAGE_TITLES.pay;
   var btn=document.getElementById('reqNewBtn');
   btn.classList.toggle('hide', user==='麗娜');
   if(user==='允甄'){
@@ -3464,69 +3535,17 @@ function renderReqs(){
   }
 
   /* 雙頁籤:請款單流程 vs 入帳/撥補待辦(擠版優化裁定) */
-  var inboxN=0, pendM=[];
-  if(user==='允甄'){
-    inboxN=(lastData.recent||[]).filter(function(r){ return !r.voided && (r.status==='待存入'||r.status==='待對帳'); }).length;
-    /* 名冊待核=允甄的上游待辦:確認收款後才會生成帳列進入存入/對帳流 */
-    if(!memberCache){ loadMembers(function(){ if(curTab==='pay') renderReqs(); }); }
-    else pendM=memberCache.filter(function(m){ return m.status==='⚠️待核'; });
-    inboxN+=pendM.length;
-  }
-  if(user==='凌華') inboxN=(lastData.recent||[]).filter(function(r){ return !r.voided && r.status==='待撥入確認'; }).length;
+  var inboxN=rcvItems().length;
+  if(user==='凌華') inboxN+=(lastData.recent||[]).filter(function(r){ return !r.voided && r.status==='待撥入確認'; }).length;
   if(user!=='麗娜'){
     el.insertAdjacentHTML('beforeend',
       '<div style="display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:10px;background:#fff">'+
       '<button onclick="setPayTab(\'req\')" style="flex:1;padding:9px 4px;margin:0;border:none;border-radius:0;font-size:13px;'+(payTab==='req'?'background:#1F3864;color:#fff':'background:#fff')+'">💸 請款單</button>'+
-      '<button onclick="setPayTab(\'inbox\')" style="flex:1;padding:9px 4px;margin:0;border:none;border-radius:0;border-left:1px solid var(--line);font-size:13px;'+(payTab==='inbox'?'background:#1F3864;color:#fff':'background:#fff')+'">🏦 入帳待辦'+(inboxN?'('+inboxN+')':'')+'</button>'+
+      '<button onclick="setPayTab(\'inbox\')" style="flex:1;padding:9px 4px;margin:0;border:none;border-radius:0;border-left:1px solid var(--line);font-size:13px;'+(payTab==='inbox'?'background:#1F3864;color:#fff':'background:#fff')+'">🏦 收款確認'+(inboxN?'('+inboxN+')':'')+'</button>'+
       '</div>');
   }
   if(payTab==='inbox' && user!=='麗娜'){
     btn.classList.add('hide');
-  }
-  /* 允甄待辦:①現金/LINE Pay 收款待存入 ②匯款入帳待對帳(確認皆→已對帳並通知凌華) */
-  if(payTab==='inbox' && user==='允甄'){
-    function incCard(r, btnTxt){
-      var d=document.createElement('div'); d.className='card';
-      d.style.background='#FFFBF0'; d.style.borderColor='#E8D9B0';
-      d.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
-        '<div style="flex:1;min-width:0"><b style="font-size:13px">'+esc(r.desc)+'</b>'+
-        '<p class="sub" style="font-size:11px;margin-top:2px">'+d8fmt(r.date)+'・'+esc(String(r.pool).replace(/^\[.\]/,''))+'・'+esc(catDisp(r))+(r.method?'・💵'+esc(r.method):'')+'・'+r.id+'</p></div>'+
-        '<b class="amt-in" style="white-space:nowrap">+'+money(r.income)+'</b>'+
-        '<button class="btn" style="width:auto;padding:8px 12px;margin:0;font-size:12px" data-incok="'+r.id+'" onclick="incomeConfirmGo(\''+r.id+'\')">'+btnTxt+'</button></div>'+
-        (r.status==='待存入'?'<button class="ghost" style="width:auto;padding:5px 10px;margin:6px 0 0;font-size:11.5px" onclick="cashOffsetGo(\''+r.id+'\')">🔄 這筆現金已拿去支付・不存入</button>':'');
-      el.appendChild(d);
-    }
-    var incDep=(lastData.recent||[]).filter(function(r){ return !r.voided && r.status==='待存入'; });
-    if(incDep.length){
-      head('💰 待存入・現金/LINE Pay 收款,請存入戶頭('+incDep.length+')', 1, '#a3512d');
-      incDep.forEach(function(r){ incCard(r,'💰 已存入'); });
-    }
-    var incP=(lastData.recent||[]).filter(function(r){ return !r.voided && r.status==='待對帳'; });
-    if(incP.length){
-      head('🏦 待你對帳・入帳確認('+incP.length+')', 1, '#8a5a00');
-      incP.forEach(function(r){ incCard(r,'✓ 已入帳'); });
-    }
-    var pendMC=pendM.filter(function(m){ return m.method==='現金'||m.method==='LINE Pay'; });
-    var pendMB=pendM.filter(function(m){ return !(m.method==='現金'||m.method==='LINE Pay'); });
-    function memCard(m){
-        var d=document.createElement('div'); d.className='card';
-        d.style.cssText='background:#FFFBF0;border-color:#E8D9B0;cursor:pointer;padding:9px 12px;margin-bottom:6px';
-        d.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
-          '<div style="flex:1;min-width:0"><b style="font-size:13px">'+esc(m.name)+'・會費待核'+(isHalfFee(m.due)?'・半年':'')+'</b>'+
-          '<p class="sub" style="font-size:11px;margin-top:2px">'+esc(m.method||'')+(m.note?'・'+esc(m.note):'')+'</p></div>'+
-          '<b class="amt-in" style="white-space:nowrap">'+money(Number(m.due)||0)+'</b>'+
-          '<span style="white-space:nowrap;font-size:12px;color:#1F3864">會員頁 ›</span></div>';
-        d.onclick=function(){ showTab('mem'); };
-        el.appendChild(d);
-    }
-    if(pendMC.length){
-      head('👥 會費待核・現金/LINE Pay,確認後需存入('+pendMC.length+')', 1, '#a3512d');
-      pendMC.forEach(memCard);
-    }
-    if(pendMB.length){
-      head('👥 會費待核・匯款,核對銀行後確認('+pendMB.length+')', 1, '#8a5a00');
-      pendMB.forEach(memCard);
-    }
   }
   /* 凌華待辦:允甄撥補零用金→一鍵確認撥入(自動成對:花池收入+原列結案) */
   if(payTab==='inbox' && user==='凌華'){
@@ -3544,29 +3563,12 @@ function renderReqs(){
         el.appendChild(d);
       });
     }
-    /* 追蹤:我登的入帳,允甄尚未確認的(待對帳/待存入)。確認權在允甄;唯一例外=待存入的現金若已直接拿去支付,凌華可改標「現金抵付」 */
-    var watchP=(lastData.recent||[]).filter(function(r){ return !r.voided && (r.status==='待對帳'||r.status==='待存入'); });
-    if(watchP.length){
-      head('🏦 允甄尚未確認的入帳・唯讀追蹤('+watchP.length+')', 0, '#6b7280');
-      watchP.forEach(function(r){
-        var badge = r.status==='待存入' ? '💰待存入' : '⏳待對帳';
-        var d=document.createElement('div'); d.className='card';
-        d.style.cssText='background:#F7F8FA;border-color:#D9DEE5;padding:9px 12px;margin-bottom:6px';
-        d.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
-          '<div style="flex:1;min-width:0"><b style="font-size:13px">'+esc(r.desc)+'</b>'+
-          '<p class="sub" style="font-size:11px;margin-top:2px">'+d8fmt(r.date)+'・'+esc(String(r.pool).replace(/^\[.\]/,''))+'・'+esc(catDisp(r))+(r.method?'・💵'+esc(r.method):'')+'・'+r.id+(r.by?'・登帳:'+esc(r.by):'')+'</p></div>'+
-          '<div style="text-align:right;white-space:nowrap"><b class="amt-in">+'+money(r.income)+'</b>'+
-          '<p class="sub" style="font-size:11px;margin-top:2px;color:#8a5a00">'+badge+'</p></div></div>'+
-          (r.status==='待存入'?'<button class="ghost" style="width:auto;padding:5px 10px;margin:6px 0 0;font-size:11.5px" onclick="cashOffsetGo(\''+r.id+'\')">🔄 這筆現金已拿去支付・不存入</button>':'');
-        el.appendChild(d);
-      });
-    }
   }
-  if(payTab==='inbox' && user!=='麗娜'){
-    var hasWatch = user==='凌華' && (lastData.recent||[]).some(function(r){ return !r.voided && (r.status==='待對帳'||r.status==='待存入'); });
-    if(!inboxN && !hasWatch) el.insertAdjacentHTML('beforeend','<div class="card"><p class="sub">✅ 目前沒有入帳/撥補待辦</p></div>');
-    el.insertAdjacentHTML('beforeend','<div id="tripPayBox"></div>'); tripPaint();   /* 國外賽報名匯款 */
-    return; /* 入帳頁籤不渲染請款單群組 */
+  /* 收款確認:三種身分看同一份清單,只有允甄有確認鈕 */
+  if(payTab==='inbox'){
+    el.insertAdjacentHTML('beforeend','<div id="rcvBox"></div><div id="tripPayBox"></div>');
+    rcvPaint(rcvFocus); tripPaint();   /* tripPaint=凌華的國外賽報名表連結設定 */
+    return;
   }
   var ORDER = user==='允甄'
     ? [['待匯款','⏳ 待你匯款',1],['已匯款','📣 已匯款・待凌華通知廠商',0]]
@@ -4231,7 +4233,7 @@ function refresh(){
   apiSummary().then(function(j){
     if(seq!==refreshSeq) return;   /* 有更新的一次在路上:只採用最後那次 */
     cacheAt=0; applySummary(j,false); finCachePut(j); syncPill('');
-    if(user!=='麗娜' && !memberCache) loadMembers(function(){ if(curTab==='pay') renderReqs(); else if(curTab==='home') renderHome(); });
+    if(!memberCache) loadMembers(function(){ rcvSync(); if(!tripPay&&!tripErr) tripFetch(); });
   }).catch(function(e){
     if(seq!==refreshSeq) return;
     if(/代碼無效/.test(e&&e.message||'')){ finCacheClear(); localStorage.removeItem('gf_token'); try{ location.reload(); }catch(_){} return; }   /* 代碼被撤銷:連快取一起清,回登入頁 */
