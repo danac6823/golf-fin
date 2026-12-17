@@ -197,7 +197,7 @@ body.appOn{padding-bottom:92px}
       <p class="sub" style="padding:0 6px 6px">金流總覽(可點入明細)</p>
       <div id="homeFlow"></div>
     </div>
-    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-17c</p>
+    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-17d</p>
   </div>
 
   <div id="memberSec" class="hide">
@@ -433,15 +433,15 @@ var MUT_ACTIONS={add:1,'void':1,giftAdd:1,giftDel:1,editEntry:1,reqCreate:1,reqE
   sponsorTransfer:1,directGift:1,reconCommit:1,publishMonth:1,memberConfirm:1,memberSync:1,
   budgetSave:1,budgetDel:1,budgetBatch:1,actUpsert:1,actDel:1,exportPdf:1,exportXlsx:1,incomeConfirm:1,cashOffset:1,tripPayConfirm:1,tripFormSet:1,pettyFundConfirm:1,custodyKeep:1};
 var apiInflight=null;
-function api(payload){
-  if(MUT_ACTIONS[payload.action]){
+function api(payload, bg){   /* bg=背景動作(自動同步):不佔「處理中」,不擋使用者按其他按鈕 */
+  if(MUT_ACTIONS[payload.action] && !bg){
     if(apiInflight){
       toast('⏳ 上一個動作('+apiInflight+')處理中,請勿連按');
       return new Promise(function(){});   /* 重複送出:靜默吞掉,原請求繼續 */
     }
     apiInflight = payload.action;
   }
-  var mine = MUT_ACTIONS[payload.action] ? payload.action : null;
+  var mine = (MUT_ACTIONS[payload.action] && !bg) ? payload.action : null;
   payload.token = localStorage.getItem('gf_token');
   return fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(payload)})
     .then(function(r){return r.json()})
@@ -2482,9 +2482,29 @@ function memberConfirm(mid){
 function memberSync(){
   api({action:'memberSync'}).then(function(j){
     toast('同步完成:新增 '+j.added+'・補齊 '+j.updated);
-    memberCache=null; loadMembers(renderMembers);
-  }).catch(function(e){ toast('同步失敗:'+e.message); });
+    syncMark(''); memberCache=null; loadMembers(renderMembers);
+  }).catch(function(e){ toast('同步失敗:'+e.message,5000); });
 }
+/* 自動同步報名資料:凌華/允甄打開財務 app、資料都到齊後在背景跑一次,30 分鐘內不重跑(每台裝置各自計時)。
+   後端用姓名比對,重跑不會重複新增;有新會員就更新名冊與收款確認 */
+function syncMark(err){ try{ localStorage.setItem('gf_autosync', JSON.stringify({at:Date.now(),err:err||''})); }catch(e){} }
+function syncLast(){ try{ return JSON.parse(localStorage.getItem('gf_autosync')||'null'); }catch(e){ return null; } }
+var autoSyncBusy=false;
+function autoSync(){
+  if((user!=='凌華'&&user!=='允甄')||autoSyncBusy) return;
+  var l=syncLast(); if(l&&!l.err&&Date.now()-l.at<30*60000) return;
+  autoSyncBusy=true;
+  api({action:'memberSync'}, true).then(function(j){
+    if(typeof j.added!=='number') throw new Error('回應格式不符');
+    syncMark('');
+    if(j.added||j.updated) loadMembersFresh(function(){ rcvSync(); if(curTab==='mem') renderMembers(); });
+    else if(curTab==='mem') renderMembers();
+    if(j.added) toast('📝 報名表有 '+j.added+' 位新會員,已帶入名冊',4500);
+  }).catch(function(e){ syncMark(e.message||'失敗'); if(curTab==='mem') renderMembers(); })
+    .then(function(){ autoSyncBusy=false; });
+}
+/* 重讀名冊但舊的先留著:讀取期間畫面不會變空白 */
+function loadMembersFresh(cb){ api({action:'members'}).then(function(j){ if(Array.isArray(j.members)) memberCache=j.members; if(cb) cb(); }).catch(function(){}); }
 
 function renderMembers(){
   var el=document.getElementById('mList');
@@ -2505,7 +2525,9 @@ function renderMembers(){
   var pend=rows.length-paid;
   var halfN=rows.filter(function(m){return isHalfFee(m.due)}).length;
   document.getElementById('mSum').innerHTML='<span class="sub" style="font-size:12px">'+rows.length+' 人'+(halfN?'(含半年會員 '+halfN+')':'')+'・已繳 '+paid+
-    (pend>0?'・<b style="color:#8a4a00">⚠️ '+pend+' 筆待確認(置頂)</b>':'・待核 0')+'</span>';
+    (pend>0?'・<b style="color:#8a4a00">⚠️ '+pend+' 筆待確認(置頂)</b>':'・待核 0')+'</span>'+
+    (function(){ var l=syncLast(); if(user==='麗娜'||!l) return ''; var d=new Date(l.at), p=function(n){return ('0'+n).slice(-2);}, t=(d.getMonth()+1)+'/'+d.getDate()+' '+p(d.getHours())+':'+p(d.getMinutes());
+      return '<br><span class="sub" style="font-size:11.5px'+(l.err?';color:#A32D2D':'')+'">'+(l.err?'⚠️ '+t+' 自動同步報名資料失敗:'+esc(l.err):'🔄 報名資料 '+t+' 同步過(打開 app 會自動同步)')+'</span>'; })();
   el.innerHTML='';
   rows.forEach(function(m){
     var d=document.createElement('div'); d.className='card'; d.style.padding='9px 11px';
@@ -3382,7 +3404,7 @@ function tripFetch(){
   if(tripBusy) return; tripBusy=true;
   api({action:'tripPayList'}).then(function(j){ if(!Array.isArray(j.items)) throw new Error('回應格式不符,請再試一次'); tripPay=j; tripErr=''; })
     .catch(function(e){ tripErr=e.message||'讀取失敗'; })
-    .then(function(){ tripBusy=false; tripPaint(); rcvSync(); });
+    .then(function(){ tripBusy=false; tripPaint(); rcvSync(); autoSync(); });
 }
 /* ===== 收款確認(允甄):不同來源的收款併成一張清單,直接在這裡確認 =====
    fee=名冊待核會費|trip=國外賽報名表|coll=代收款待對帳|other=其他入帳;cash=現金/LINE Pay(要存進戶頭) */
