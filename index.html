@@ -197,7 +197,7 @@ body.appOn{padding-bottom:92px}
       <p class="sub" style="padding:0 6px 6px">金流總覽(可點入明細)</p>
       <div id="homeFlow"></div>
     </div>
-    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-11-30a</p>
+    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-17a</p>
   </div>
 
   <div id="memberSec" class="hide">
@@ -915,9 +915,12 @@ function feeAttrib(){
   });
   return out;
 }
+/* 半年會費(第12屆下半屆 2027/1–7 入會):應繳=男 5,000、女 4,000 就是半年會員 */
+function isHalfFee(due){ due=Number(due)||0; return due===5000||due===4000; }
+var HALF_LABEL='半年會費 2027/1–7';
 function feeLabel(a){
   var men=a.mems.filter(function(m){return m.sex==='男'}).length, wom=a.mems.length-men;
-  return { names:a.mems.map(function(m){return m.name+(Number(m.due)?'('+money(Number(m.due))+')':'')}).join('、'),
+  return { names:a.mems.map(function(m){return m.name+(Number(m.due)?'('+money(Number(m.due))+(isHalfFee(m.due)?'・半年':'')+')':'')}).join('、'),
     stat:'男'+men+'・女'+wom+',共'+a.mems.length+'人',
     men:men, wom:wom, n:a.mems.length,
     warn: a.ref ? ('⚠️當日'+a.nR+'張票無法逐票拆分,列當日繳費名冊供參・當日名冊合計 '+money(a.dSumM)+' vs 當日票合計 '+money(a.dSumR)+(a.dSumM===a.dSumR?'(✓吻合)':'(差 '+money(Math.abs(a.dSumM-a.dSumR))+')'))
@@ -2463,7 +2466,7 @@ function loadMembers(cb){
 function memberConfirm(mid){
   var m=memberCache.find(function(x){return x.id===mid});
   if(!m) return;
-  if(!confirm('確認 '+m.name+'('+m.cohort+')已繳 NT$ '+money(m.due)+'?\n將同時:①名冊改已繳(今日) ②總帳入一筆會費收入(帳屬本年度)\n※若此筆先前已手動入過帳,請按取消,改至試算表更新名冊即可')) return;
+  if(!confirm('確認 '+m.name+'('+m.cohort+')已繳 NT$ '+money(m.due)+(isHalfFee(m.due)?'('+HALF_LABEL+')':'')+'?\n將同時:①名冊改已繳(今日) ②總帳入一筆會費收入(帳屬本年度)\n※若此筆先前已手動入過帳,請按取消,改至試算表更新名冊即可')) return;
   api({action:'memberConfirm',memberId:mid}).then(function(j){
     toast('✓ '+m.name+' 已繳,已入帳 '+j.txnId+'(+'+money(j.amount)+')');
     memberCache=null; loadMembers(renderMembers); refresh();
@@ -2494,7 +2497,8 @@ function renderMembers(){
   });
   var paid=rows.filter(function(m){return m.status==='已繳'}).length;
   var pend=rows.length-paid;
-  document.getElementById('mSum').innerHTML='<span class="sub" style="font-size:12px">'+rows.length+' 人・已繳 '+paid+
+  var halfN=rows.filter(function(m){return isHalfFee(m.due)}).length;
+  document.getElementById('mSum').innerHTML='<span class="sub" style="font-size:12px">'+rows.length+' 人'+(halfN?'(含半年會員 '+halfN+')':'')+'・已繳 '+paid+
     (pend>0?'・<b style="color:#8a4a00">⚠️ '+pend+' 筆待確認(置頂)</b>':'・待核 0')+'</span>';
   el.innerHTML='';
   rows.forEach(function(m){
@@ -2505,6 +2509,7 @@ function renderMembers(){
       '<span style="font-size:12px;padding:2px 8px;border-radius:999px;background:'+(ok?'#EAF3DE':'#FCE4D6')+';color:'+(ok?'#27500A':'#8a4a00')+'">'+m.status+'</span></div>'+
       '<div class="chips" style="margin:4px 0"><span class="chip c-team">'+m.cohort+'</span>'+
       '<span class="chip c-pool">'+m.sex+' 應繳 '+money(m.due)+'</span>'+
+      (isHalfFee(m.due)?'<span class="chip c-note">'+HALF_LABEL+'</span>':'')+
       (m.last5&&m.last5!=='—'?'<span class="chip c-ref" style="font-family:monospace">後5碼 '+esc(m.last5)+'</span>':'<span class="chip c-cat">'+esc(m.method)+'</span>')+
       '</div>'+
       '<p class="sub" style="font-size:12px">'+(m.confirm?'確認日 '+m.confirm+'・':'')+esc(m.phone||'')+
@@ -3444,7 +3449,7 @@ function renderReqs(){
         var d=document.createElement('div'); d.className='card';
         d.style.cssText='background:#FFFBF0;border-color:#E8D9B0;cursor:pointer;padding:9px 12px;margin-bottom:6px';
         d.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
-          '<div style="flex:1;min-width:0"><b style="font-size:13px">'+esc(m.name)+'・會費待核</b>'+
+          '<div style="flex:1;min-width:0"><b style="font-size:13px">'+esc(m.name)+'・會費待核'+(isHalfFee(m.due)?'・半年':'')+'</b>'+
           '<p class="sub" style="font-size:11px;margin-top:2px">'+esc(m.method||'')+(m.note?'・'+esc(m.note):'')+'</p></div>'+
           '<b class="amt-in" style="white-space:nowrap">'+money(Number(m.due)||0)+'</b>'+
           '<span style="white-space:nowrap;font-size:12px;color:#1F3864">會員頁 ›</span></div>';
