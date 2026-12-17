@@ -197,7 +197,7 @@ body.appOn{padding-bottom:92px}
       <p class="sub" style="padding:0 6px 6px">金流總覽(可點入明細)</p>
       <div id="homeFlow"></div>
     </div>
-    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-17a</p>
+    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-17b</p>
   </div>
 
   <div id="memberSec" class="hide">
@@ -431,7 +431,7 @@ var OV_VIEWS=[['pools','📊 總表'],['team','隊伍'],['mainv','創主班'],['
 
 var MUT_ACTIONS={add:1,'void':1,giftAdd:1,giftDel:1,editEntry:1,reqCreate:1,reqEdit:1,reqCancel:1,reqPay:1,reqClose:1,reqReceipt:1,reqReceiptDel:1,
   sponsorTransfer:1,directGift:1,reconCommit:1,publishMonth:1,memberConfirm:1,memberSync:1,
-  budgetSave:1,budgetDel:1,budgetBatch:1,actUpsert:1,actDel:1,exportPdf:1,exportXlsx:1,incomeConfirm:1,cashOffset:1,pettyFundConfirm:1,custodyKeep:1};
+  budgetSave:1,budgetDel:1,budgetBatch:1,actUpsert:1,actDel:1,exportPdf:1,exportXlsx:1,incomeConfirm:1,cashOffset:1,tripPayConfirm:1,tripFormSet:1,pettyFundConfirm:1,custodyKeep:1};
 var apiInflight=null;
 function api(payload){
   if(MUT_ACTIONS[payload.action]){
@@ -3366,6 +3366,69 @@ function incomeConfirmGo(id){
     .catch(function(e){ toast('失敗:'+e.message, 5000); });
 }
 
+/* ===== 國外賽報名匯款:即時讀報名回覆表,允甄核對銀行後按確認 → 公帳代收款 ===== */
+var tripPay=null, tripBusy=false, tripErr='', tripEdit=false;
+function tripReload(){ tripPay=null; tripErr=''; tripPaint(); }
+function tripPaint(){
+  var el=document.getElementById('tripPayBox'); if(!el) return;
+  var ttl=function(t){ return '<div style="display:flex;align-items:center;gap:8px;margin:12px 0 6px"><p style="font-size:13px;font-weight:600;color:#1F3864;margin:0;flex:1">✈️ '+t+'</p>'+
+    (tripBusy?'':'<button class="ghost" style="width:auto;margin:0;padding:4px 10px;font-size:12px" onclick="tripReload()">↻ 重讀</button>')+'</div>'; };
+  if(!tripPay && !tripErr){
+    el.innerHTML=ttl('國外賽報名匯款')+'<div class="card"><p class="sub">讀取報名表中…</p></div>';
+    if(tripBusy) return; tripBusy=true;
+    api({action:'tripPayList'}).then(function(j){ if(!Array.isArray(j.items)) throw new Error('回應格式不符,請再試一次'); tripPay=j; })
+      .catch(function(e){ tripErr=e.message||'讀取失敗'; }).then(function(){ tripBusy=false; tripPaint(); });
+    return;
+  }
+  var old=/未知動作/.test(tripErr);
+  if(old && user!=='凌華'){ el.innerHTML=''; return; }
+  var form='';
+  if(user==='凌華' && !old && (tripEdit || (tripPay&&!tripPay.configured) || tripErr)){
+    form='<div class="card"><b style="font-size:13px">連結國外賽報名表</b>'+
+      '<label>回覆試算表的網址(表單→回覆→在試算表中查看)</label><input type="text" id="tripUrl" placeholder="https://docs.google.com/spreadsheets/d/…">'+
+      '<label>代收款掛哪個活動</label>'+actField('tripAct', (tripPay&&tripPay.act)||actNames().filter(function(a){return /國外/.test(a);})[0]||'', '請選活動')+
+      '<button class="btn" id="tripBtn" onclick="tripSave()">連結</button>'+
+      '<p class="sub" style="font-size:11.5px;margin-top:6px">只讀姓名、身分、後5碼、匯款日期、金額和合併匯款說明,其他欄位(含台胞證)不會讀。</p></div>';
+  }
+  if(tripErr){ el.innerHTML=ttl('國外賽報名匯款')+'<div class="card"><p class="sub" style="color:#A32D2D">'+(old?'後端還沒更新,請先部署新版 Code.gs(GAS 的「程式碼.gs」)':esc(tripErr))+'</p></div>'+form; return; }
+  if(!tripPay.configured){ el.innerHTML=user==='凌華'?ttl('國外賽報名匯款')+form:''; return; }
+  var it=tripPay.items, wait=[], done=[], none=[];
+  it.forEach(function(p,i){ (p.txn?done:(p.pay?wait:none)).push({p:p,i:i}); });
+  var sum=function(a,f){ return a.reduce(function(s,x){ return s+(Number(f(x.p))||0); },0); };
+  var h=ttl('國外賽匯款待確認('+wait.length+')'+(wait.length?'・'+money(sum(wait,function(p){return p.amt;})):''));
+  wait.forEach(function(x){ var p=x.p, w=[];
+    if(!p.amt) w.push('表單金額寫「'+p.raw+'」,請填實際入帳金額');
+    if(p.same) w.push('後5碼、日期、金額跟 '+p.same+' 一樣,可能是同一筆合併匯款');
+    if(p.prev) w.push('這位之前已確認過 '+p.prev+',請確認銀行有另外這一筆(對方也可能是把原本的金額改掉,這時只填新增的差額)');
+    if(p.maybe) w.push('帳上已有同名同金額的代收款 '+p.maybe+',可能已經登過');
+    h+='<div class="card" style="background:#FFFBF0;border-color:#E8D9B0;padding:9px 12px;margin-bottom:6px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
+      '<div style="flex:1;min-width:0"><b style="font-size:13px">'+esc(p.name)+'</b>'+(p.kind?' <span class="sub" style="font-size:11px">'+esc(p.kind)+(p.host?'・邀請人 '+esc(p.host):'')+'</span>':'')+
+      '<p class="sub" style="font-size:11.5px;margin-top:2px">'+(p.payD?'匯款日 '+d8fmt(p.payD):'未填匯款日')+'・'+(p.last5?'後5碼 <b style="font-family:monospace">'+esc(p.last5)+'</b>':'未填後5碼')+(p.memo?'<br>💬 '+esc(p.memo):'')+'</p></div>'+
+      '<b class="amt-in" style="white-space:nowrap">'+(p.amt?'+'+money(p.amt):'?')+'</b>'+
+      (user==='允甄'?'<button class="btn" style="width:auto;padding:8px 12px;margin:0;font-size:12px" onclick="tripConfirmGo('+x.i+')">✓ 已入帳</button>':'')+'</div>'+
+      (w.length?'<p style="font-size:11.5px;color:#A32D2D;margin-top:5px">⚠️ '+w.map(esc).join('<br>⚠️ ')+'</p>':'')+'</div>'; });
+  if(!wait.length) h+='<div class="card"><p class="sub">✅ 沒有待確認的國外賽匯款</p></div>';
+  if(done.length) h+='<details class="card" style="padding:9px 12px;margin-bottom:6px"><summary class="sub" style="cursor:pointer">已確認 '+done.length+' 筆・'+money(sum(done,function(p){return p.paid;}))+'</summary>'+
+    done.map(function(x){ return '<p class="sub" style="font-size:12px;margin-top:4px">'+esc(x.p.name)+' '+money(x.p.paid)+'・'+esc(x.p.txn)+'</p>'; }).join('')+'</details>';
+  if(none.length) h+='<p class="sub" style="font-size:12px;margin:2px 2px 8px">已報名、沒有匯款金額('+none.length+'):'+none.map(function(x){ return esc(x.p.name)+(x.p.memo?'('+esc(x.p.memo)+')':''); }).join('、')+'</p>';
+  if(user==='凌華') h+=form||'<button class="ghost" style="width:auto;margin:0;padding:5px 11px;font-size:12px" onclick="tripEdit=true;tripPaint()">⚙️ 換報名表或活動</button>';
+  el.innerHTML=h;
+}
+function tripSave(){
+  var u=document.getElementById('tripUrl').value.trim(), a=document.getElementById('tripAct').value.trim(), b=document.getElementById('tripBtn');
+  if(!u){ toast('請貼回覆試算表的網址'); return; } if(!a){ toast('請選活動'); return; }
+  b.disabled=true; b.textContent='連結中…';
+  api({action:'tripFormSet',url:u,act:a}).then(function(j){ toast('✓ 已連結「'+j.tab+'」,共 '+j.n+' 筆報名',3500); tripEdit=false; tripReload(); })
+    .catch(function(e){ toast('失敗:'+e.message,6000); b.disabled=false; b.textContent='連結'; });
+}
+function tripConfirmGo(i){
+  var p=tripPay&&tripPay.items[i]; if(!p) return;
+  if((p.same||p.maybe||p.prev) && !confirm('⚠️ '+p.name+':'+(p.prev?'之前已確認過 '+p.prev:p.maybe?'帳上已有同名同金額的代收款 '+p.maybe:'跟 '+p.same+' 的後5碼、日期、金額一樣,可能是同一筆合併匯款')+'。\n確定銀行另外有這筆錢?')) return;
+  var v=prompt(p.name+'・後5碼 '+(p.last5||'未填')+'\n銀行實際入帳金額(會登成公帳代收款):', p.amt||''); if(v===null) return;
+  var n=Number(String(v).replace(/[,\s]/g,'')); if(!(n>0)||Math.round(n)!==n){ toast('請填正確的金額'); return; }
+  api({action:'tripPayConfirm',key:p.key,amount:n}).then(function(j){ toast('✓ '+p.name+' 已入帳 '+j.txnId+'(+'+money(j.amount)+')'); tripPay=null; refresh(); tripPaint(); })
+    .catch(function(e){ toast('失敗:'+e.message,5000); });
+}
 function renderReqs(){
   var el=document.getElementById('reqList'); el.innerHTML='';
   if(!lastData||!lastData.reqs){ el.innerHTML='<p class="sub">載入中…</p>'; return; }
@@ -3502,6 +3565,7 @@ function renderReqs(){
   if(payTab==='inbox' && user!=='麗娜'){
     var hasWatch = user==='凌華' && (lastData.recent||[]).some(function(r){ return !r.voided && (r.status==='待對帳'||r.status==='待存入'); });
     if(!inboxN && !hasWatch) el.insertAdjacentHTML('beforeend','<div class="card"><p class="sub">✅ 目前沒有入帳/撥補待辦</p></div>');
+    el.insertAdjacentHTML('beforeend','<div id="tripPayBox"></div>'); tripPaint();   /* 國外賽報名匯款 */
     return; /* 入帳頁籤不渲染請款單群組 */
   }
   var ORDER = user==='允甄'
