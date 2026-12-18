@@ -197,7 +197,7 @@ body.appOn{padding-bottom:92px}
       <p class="sub" style="padding:0 6px 6px">金流總覽(可點入明細)</p>
       <div id="homeFlow"></div>
     </div>
-    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-18a</p>
+    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-18b</p>
   </div>
 
   <div id="memberSec" class="hide">
@@ -1855,7 +1855,7 @@ function actmSave(){
       : ('✓ 已更新'+(moved?'・歸戶 帳列'+(rt.led||0)+'/請款'+(rt.req||0)+'/預算'+(rt.bud||0):'')));
     actmReset();
     return apiSummary();
-  }).then(function(j){ lastData=j; renderActm(); })
+  }).then(function(j){ lastData=j; renderActm(); actRefreshAll(); })
   .catch(function(e){ toast('儲存失敗:'+e.message); });
 }
 function actmDel(){
@@ -1865,7 +1865,7 @@ function actmDel(){
     toast('✓ 已刪除主檔列(標籤未動)');
     actmReset();
     return apiSummary();
-  }).then(function(j){ lastData=j; renderActm(); })
+  }).then(function(j){ lastData=j; renderActm(); actRefreshAll(); })
   .catch(function(e){ toast('刪除失敗:'+e.message); });
 }
 
@@ -4008,6 +4008,21 @@ function actSelPick(id){
   if(s.value==='__new__'){ inp.style.display=''; inp.value=''; inp.focus(); }
   else { inp.style.display='none'; inp.value=s.value; }
 }
+/* 活動清單有變(新建活動、重新載入資料)時,把畫面上已經畫好的活動選單就地換成最新選項,保留目前選的值。
+   2026-12-18:請款表單開著時去建新活動,回來選單裡沒有那一場(選單只在表單展開時建一次) */
+function actRefreshAll(){
+  var names=actNames();
+  Array.prototype.forEach.call(document.querySelectorAll('select[id$="__s"]'), function(s){
+    var inp=document.getElementById(s.id.slice(0,-3)); if(!inp) return;
+    var cur=s.value==='__new__' ? inp.value : s.value, ph=s.options.length?s.options[0].textContent:'活動(選填)';
+    var h='<option value="">'+esc(ph)+'</option>';
+    names.forEach(function(a){ h+='<option value="'+esc(a)+'">'+esc(a)+'</option>'; });
+    s.innerHTML=h+'<option value="__new__">＋ 手動輸入新活動…</option>';
+    if(cur && names.indexOf(cur)>=0){ s.value=cur; inp.value=cur; inp.style.display='none'; }
+    else if(cur || inp.style.display!=='none'){ s.value='__new__'; inp.style.display=''; }   /* 手動輸入中/名稱不在清單:維持手動輸入框 */
+    else s.value='';
+  });
+}
 /* 把活動選擇器塞進指定容器(靜態表單用) */
 function actBox(boxId, fieldId, cur, ph){
   var box=document.getElementById(boxId);
@@ -4230,6 +4245,7 @@ function applySummary(j, fromCache){
     }).length;
     navBadge();
     /* 活動選項統一由 actNames()/actField() 現算,不再維護 actList datalist(已無 list="actList" 引用) */
+    try{ actRefreshAll(); }catch(e){}
     if(curTab==='home') renderHome();
     if(curTab==='det') renderDetail();
     if(curTab==='recon') renderRecon();
