@@ -197,7 +197,7 @@ body.appOn{padding-bottom:92px}
       <p class="sub" style="padding:0 6px 6px">金流總覽(可點入明細)</p>
       <div id="homeFlow"></div>
     </div>
-    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-18c</p>
+    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-18d</p>
   </div>
 
   <div id="memberSec" class="hide">
@@ -1733,6 +1733,7 @@ function renderActm(){
   var derived={};
   ((lastData.recent)||[]).forEach(function(r){ if(!r.voided&&r.act&&!known[r.act]) derived[r.act]=1; });
   ((lastData.budget)||[]).forEach(function(b){ if(b.act&&!known[b.act]) derived[b.act]=1; });
+  ((lastData.reqs)||[]).forEach(function(q){ if(q.act&&!known[q.act]) derived[q.act]=1; });   /* 只出現在請款單上的活動名也提醒建檔 */
   master.sort(function(a,b){ return (a.date||'99999999') < (b.date||'99999999') ? -1 : 1; });
   var ST_COL={'規劃中':['#E6F1FB','#0C447C'],'進行中':['#EAF3DE','#27500A'],'已結案':['#EFF0F3','#6b7280']};
   var TM_COL={'創主班':['#E6F1FB','#0C447C'],'創12':['#FDEFF4','#B03A73'],'共用':['#EAF3DE','#27500A']};
@@ -1856,7 +1857,7 @@ function actmSave(){
     actmReset();
     return apiSummary();
   }).then(function(j){ lastData=j; renderActm(); actRefreshAll(); })
-  .catch(function(e){ toast('儲存失敗:'+e.message); });
+  .catch(function(e){ toast('⚠️ 活動沒有存成功:'+e.message, 8000); });
 }
 function actmDel(){
   if(!actmEditRow) return;
@@ -3993,6 +3994,9 @@ function renderTpls(){
 function actNames(){ var s={};
   ((lastData&&lastData.actMaster)||[]).forEach(function(a){ if(a.name) s[a.name]=1; });
   ((lastData&&lastData.recent)||[]).forEach(function(r){ if(!r.voided&&r.act) s[r.act]=1; });
+  /* 請款單、年度預算上用過的活動名也列入(2026-12-18:只打在請款單/預算上、還沒進主檔也沒入帳的活動,選單裡找不到) */
+  ((lastData&&lastData.reqs)||[]).forEach(function(q){ if(q.act) s[q.act]=1; });
+  ((lastData&&lastData.budget)||[]).forEach(function(b){ if(b.act) s[b.act]=1; });
   return Object.keys(s).sort(); }
 function actField(id, cur, ph){
   cur=cur||''; var names=actNames(), isNew = !!cur && names.indexOf(cur)<0;
