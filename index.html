@@ -197,7 +197,7 @@ body.appOn{padding-bottom:92px}
       <p class="sub" style="padding:0 6px 6px">金流總覽(可點入明細)</p>
       <div id="homeFlow"></div>
     </div>
-    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-17d</p>
+    <p class="sub" style="text-align:center;font-size:10px;margin-top:2px">GOLF-FIN L3 build 2026-12-18a</p>
   </div>
 
   <div id="memberSec" class="hide">
@@ -921,6 +921,8 @@ function feeAttrib(){
 }
 /* 半年會費(第12屆下半屆 2027/1–7 入會):應繳=男 5,000、女 4,000 就是半年會員 */
 function isHalfFee(due){ due=Number(due)||0; return due===5000||due===4000; }
+/* 名冊缺哪些確認收款前一定要有的欄位(報名表認不得時後端留空白不猜;與 Code.gs memberLack 同一套) */
+function memLack(m){ var a=[]; if(m.sex!=='男'&&m.sex!=='女') a.push('性別'); if(!(Number(m.due)>0)) a.push('應繳'); if(!String(m.method||'').trim()) a.push('方式'); return a; }
 var HALF_LABEL='半年會費 2027/1–7';
 function feeLabel(a){
   var men=a.mems.filter(function(m){return m.sex==='男'}).length, wom=a.mems.length-men;
@@ -2470,6 +2472,8 @@ function loadMembers(cb){
 function memberConfirm(mid){
   var m=memberCache.find(function(x){return x.id===mid});
   if(!m) return;
+  var lk=memLack(m);
+  if(lk.length){ alert(m.name+' 資料不足,還不能確認。\n請先到試算表「會員名冊」補上:'+lk.join('、')+'\n補好後重新打開這個 app,再確認。'); return; }
   if(!confirm('確認 '+m.name+'('+m.cohort+')已繳 NT$ '+money(m.due)+(isHalfFee(m.due)?'('+HALF_LABEL+')':'')+'?\n將同時:①名冊改已繳(今日) ②總帳入一筆會費收入(帳屬本年度)\n※若此筆先前已手動入過帳,請按取消,改至試算表更新名冊即可')) return;
   api({action:'memberConfirm',memberId:mid}).then(function(j){
     toast('✓ '+m.name+' 已繳,已入帳 '+j.txnId+'(+'+money(j.amount)+')');
@@ -2481,7 +2485,7 @@ function memberConfirm(mid){
 
 function memberSync(){
   api({action:'memberSync'}).then(function(j){
-    toast('同步完成:新增 '+j.added+'・補齊 '+j.updated);
+    toast('同步完成:新增 '+j.added+'・補齊 '+j.updated+((j.lack&&j.lack.length)?'・⚠️ 資料不足,請到名冊補:'+j.lack.join('、'):''), (j.lack&&j.lack.length)?8000:undefined);
     syncMark(''); memberCache=null; loadMembers(renderMembers);
   }).catch(function(e){ toast('同步失敗:'+e.message,5000); });
 }
@@ -2499,7 +2503,8 @@ function autoSync(){
     syncMark('');
     if(j.added||j.updated) loadMembersFresh(function(){ rcvSync(); if(curTab==='mem') renderMembers(); });
     else if(curTab==='mem') renderMembers();
-    if(j.added) toast('📝 報名表有 '+j.added+' 位新會員,已帶入名冊',4500);
+    if(j.lack&&j.lack.length) toast('⚠️ 新會員資料不足,請到名冊補:'+j.lack.join('、'),8000);
+    else if(j.added) toast('📝 報名表有 '+j.added+' 位新會員,已帶入名冊',4500);
   }).catch(function(e){ syncMark(e.message||'失敗'); if(curTab==='mem') renderMembers(); })
     .then(function(){ autoSyncBusy=false; });
 }
@@ -2531,18 +2536,20 @@ function renderMembers(){
   el.innerHTML='';
   rows.forEach(function(m){
     var d=document.createElement('div'); d.className='card'; d.style.padding='9px 11px';
-    var ok=m.status==='已繳';
+    var ok=m.status==='已繳', lk=ok?[]:memLack(m);
     d.innerHTML='<div style="display:flex;justify-content:space-between;align-items:baseline">'+
       '<b style="font-size:14px">'+esc(m.name)+'</b>'+
       '<span style="font-size:12px;padding:2px 8px;border-radius:999px;background:'+(ok?'#EAF3DE':'#FCE4D6')+';color:'+(ok?'#27500A':'#8a4a00')+'">'+m.status+'</span></div>'+
       '<div class="chips" style="margin:4px 0"><span class="chip c-team">'+m.cohort+'</span>'+
-      '<span class="chip c-pool">'+m.sex+' 應繳 '+money(m.due)+'</span>'+
+      '<span class="chip c-pool">'+esc(m.sex||'性別?')+' 應繳 '+(Number(m.due)>0?money(m.due):'?')+'</span>'+
+      (lk.length?'<span class="chip c-note">⚠️ 資料不足・請補'+lk.join('、')+'</span>':'')+
       (isHalfFee(m.due)?'<span class="chip c-note">'+HALF_LABEL+'</span>':'')+
       (m.last5&&m.last5!=='—'?'<span class="chip c-ref" style="font-family:monospace">後5碼 '+esc(m.last5)+'</span>':'<span class="chip c-cat">'+esc(m.method)+'</span>')+
       '</div>'+
       '<p class="sub" style="font-size:12px">'+(m.confirm?'確認日 '+m.confirm+'・':'')+esc(m.phone||'')+
       (m.note?'<br>'+esc(m.note):'')+'</p>'+
-      (!ok && user==='允甄' ? '<button class="btn" style="margin-top:8px" onclick="memberConfirm(\''+m.id+'\')">✓ 確認已收款 — 入帳 NT$ '+money(m.due)+'</button>' : '');
+      (!ok && lk.length ? '<p style="font-size:12px;color:#A32D2D;margin-top:6px">⚠️ 報名表看不出'+lk.join('、')+',系統不猜。請到試算表「會員名冊」補上,補好前不能確認收款。</p>' :
+       (!ok && user==='允甄' ? '<button class="btn" style="margin-top:8px" onclick="memberConfirm(\''+m.id+'\')">✓ 確認已收款 — 入帳 NT$ '+money(m.due)+'</button>' : ''));
     el.appendChild(d);
   });
   if(!rows.length) el.innerHTML='<p class="sub" style="text-align:center;padding:20px">查無符合會員</p>';
@@ -3413,8 +3420,9 @@ var RCV_T={fee:['會費','#E6F1FB','#0C447C'],trip:['國外賽','#EEEDFE','#3C34
 function rcvItems(){
   var a=[], isCash=function(m){ return m==='現金'||m==='LINE Pay'; };
   (memberCache||[]).forEach(function(m){ if(m.status!=='⚠️待核') return;
-    a.push({t:'fee',title:m.name,sub:(m.cohort||'')+(isHalfFee(m.due)?'・半年會費':'・全年會費'),last5:(m.last5&&m.last5!=='—')?String(m.last5):'',date:0,amt:Number(m.due)||0,
-      cash:isCash(m.method),method:m.method,memo:m.note,w:[],btn:isCash(m.method)?'✓ 已收到':'✓ 已入帳',go:"memberConfirm('"+m.id+"')"}); });
+    var lk=memLack(m);
+    a.push({t:'fee',title:m.name,sub:(m.cohort||'')+(Number(m.due)>0?(isHalfFee(m.due)?'・半年會費':'・全年會費'):'・會費'),last5:(m.last5&&m.last5!=='—')?String(m.last5):'',date:0,amt:Number(m.due)||0,
+      cash:isCash(m.method),method:m.method,memo:m.note,w:lk.length?['資料不足:請先到試算表「會員名冊」補上'+lk.join('、')+',補好前不能確認']:[],btn:isCash(m.method)?'✓ 已收到':'✓ 已入帳',go:"memberConfirm('"+m.id+"')"}); });
   ((tripPay&&tripPay.configured&&tripPay.items)||[]).forEach(function(p,i){ if(p.txn||!p.pay) return;
     a.push({t:'trip',title:p.name,sub:(p.kind||'')+(p.host?'・邀請人 '+p.host:''),last5:p.last5,date:p.payD,amt:p.amt,cash:false,method:'匯款',memo:p.memo,w:tripWarn(p),btn:'✓ 已入帳',go:'tripConfirmGo('+i+')'}); });
   ((lastData&&lastData.recent)||[]).forEach(function(r){ if(r.voided||(r.status!=='待對帳'&&r.status!=='待存入')) return;
